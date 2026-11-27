@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: mailroom
+      POSTGRES_PASSWORD: mailroom
+      POSTGRES_DB: mailroom
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailroom"]
+      interval: 2s
+      retries: 20
+
+  mailroom:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://mailroom:mailroom@postgres:5432/mailroom
+      HOST: 0.0.0.0
+    ports:
+      # Only on this machine: the page approves writes. Put a proxy with TLS in
+      # front to reach it from elsewhere, and for Pub/Sub push.
+      - "127.0.0.1:4340:4340"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

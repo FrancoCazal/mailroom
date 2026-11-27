@@ -1,0 +1,42 @@
+{
+  "name": "mailroom",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Every email is an envelope with a task inside: mailroom reads a Gmail inbox, proposes the Linear issue each email asks for, and files it once a person approves.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "mailroom": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --env-file-if-exists=.env dist/cli.js serve",
+    "dev": "tsx --env-file-if-exists=.env src/cli.ts serve",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "eval": "tsx evals/run.ts",
+    "demo": "tsx scripts/demo.ts",
+    "smoke": "tsx scripts/smoke.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.96",
+    "@hono/node-server": "^2.1.11",
+    "ai": "^7.0.183",
+    "hono": "^4.13.23",
+    "jose": "^6.2.18",
+    "pg": "^8.23.1",
+    "writegate": "github:FrancoCazal/writegate#4ed3c1a",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
