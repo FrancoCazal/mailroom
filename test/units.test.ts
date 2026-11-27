@@ -98,8 +98,13 @@ describe("identifiers and secrets", () => {
     expect(decrypt(sealed, secret)).toBe("refresh-token");
     expect(encrypt("refresh-token", secret)).not.toBe(sealed);
     const [v, iv, body, tag] = sealed.split(".");
-    const flipped = `${v}.${iv}.${(body ?? "").slice(0, -1)}${(body ?? "").endsWith("A") ? "B" : "A"}.${tag}`;
-    expect(() => decrypt(flipped, secret)).toThrow();
+    // Flip a bit of the bytes, not a character of the text: the last base64
+    // character can be partly padding, and changing it may change nothing.
+    for (const at of [0, 6, 12]) {
+      const bytes = Buffer.from(body ?? "", "base64url");
+      bytes[at] = (bytes[at] ?? 0) ^ 1;
+      expect(() => decrypt(`${v}.${iv}.${bytes.toString("base64url")}.${tag}`, secret)).toThrow();
+    }
     expect(() => decrypt(sealed, Buffer.alloc(32, 2).toString("base64"))).toThrow();
   });
 
