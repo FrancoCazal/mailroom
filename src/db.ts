@@ -9,7 +9,9 @@ export type { Sql };
  * - mailboxes: a connected Gmail account, its refresh token encrypted, and
  *   where its history was last read.
  * - messages: one row per email that reached the inbox, and where it is in the
- *   pipeline. The body kept is what the model read, cut to its limit.
+ *   pipeline. The body kept is what the model read, cut to its limit. Gmail
+ *   can hold two copies of one email, after a forward or through an alias:
+ *   the Message-ID header, unique per mailbox, lets only one of them through.
  * - jobs: the queue. A job with a key is unique while queued, so a burst of
  *   notifications becomes one sync.
  * - events: what happened to each message, in order, for the page and for
@@ -71,6 +73,9 @@ create table if not exists mailroom_events (
   detail jsonb
 );
 create index if not exists mailroom_events_message on mailroom_events (message_id, id);
+
+alter table mailroom_messages add column if not exists rfc_message_id text;
+create unique index if not exists mailroom_messages_rfc_id on mailroom_messages (mailbox, rfc_message_id);
 `;
 
 export async function migrate(sql: Sql): Promise<void> {

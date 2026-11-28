@@ -156,8 +156,8 @@ export function createApp(options: WebOptions): Hono {
       ),
       sql.query<{ id: string; updated_at: string | Date; sender: string | null; subject: string | null; status: string; issue: Issue | null; triage: Triage | null; error: string | null; proposal_id: string | null; link: string | null }>(
         `select m.id, m.updated_at, m.sender, m.subject, m.status, m.issue, m.triage, m.error, m.proposal_id, m.link,
-                (select e.detail->>'rule' from mailroom_events e where e.message_id = m.id and e.kind = 'ignored' order by e.id desc limit 1) as rule
-         from mailroom_messages m where status in ('filed', 'ignored', 'rejected', 'failed', 'expired') order by updated_at desc limit 30`,
+                (select e.detail->>'rule' from mailroom_events e where e.message_id = m.id and e.kind in ('skipped', 'ignored') order by e.id desc limit 1) as rule
+         from mailroom_messages m where status in ('filed', 'skipped', 'ignored', 'rejected', 'failed', 'expired') order by updated_at desc limit 30`,
       ),
       queue.dead(100),
     ]);
@@ -191,7 +191,7 @@ export function createApp(options: WebOptions): Hono {
       reason:
         row.status === "failed"
           ? row.error
-          : row.status === "ignored"
+          : row.status === "skipped" || row.status === "ignored"
             ? ((row as { rule?: string | null }).rule ?? row.triage?.reason ?? null)
             : null,
       proposalId: row.proposal_id,

@@ -28,16 +28,21 @@ Gmail ── push (Pub/Sub) or poll ──▶ sync ──▶ fetch ──▶ tri
 ```
 
 Each step is a job in a Postgres queue, and each is safe to run twice. A message is read once
-however many notifications arrive for it; a burst of notifications becomes one sync.
+however many notifications arrive for it; a burst of notifications becomes one sync. An email
+is also read once however many copies Gmail holds of it, as after a forward or through an
+alias: the copies share a `Message-ID` header, and only the first one through goes on.
 
 ## Decisions worth knowing
 
 **Read-only access to Gmail.** mailroom asks for `gmail.readonly` and nothing else: it never
 sends, labels or deletes mail. Google counts reading mail as a restricted scope. An app open to
-the public would need Google's verification and a yearly security assessment; mailroom runs as
-an app in testing, for its owner and up to 100 test users. The price of that: Google expires the
-authorization after 7 days, and the page then asks to connect again. A person who unticks Gmail
-on the consent screen gets told so, not a half-connected mailbox.
+the public would need Google's verification and a yearly security assessment. mailroom does
+not need one: for one person, the Google Auth Platform's Personal audience asks for no
+verification and does not expire the authorization, but only the account that created the
+project can connect, and the choice cannot be changed later. To connect other accounts, an
+External app in testing takes up to 100 test users, and Google expires their authorization
+after 7 days; the page then asks to connect again. A person who unticks Gmail on the consent
+screen gets told so, not a half-connected mailbox.
 
 **Push for speed, polling as a backstop.** In push mode, Gmail publishes to a Pub/Sub topic and
 Pub/Sub posts to `/webhooks/gmail`. The endpoint is public, so a notification counts only with a
@@ -95,14 +100,21 @@ to `evals/RESULTS.md`. **It has not been run with a real model yet.**
 You need Node 22, Postgres (or Docker), a Google Cloud project, a Linear workspace and a model
 behind an OpenAI-compatible API.
 
-1. **Google Cloud.** Enable the Gmail API. Configure the OAuth consent screen as External, in
-   testing, and add your Gmail address as a test user. Create an OAuth client of type Web
-   application with `PUBLIC_URL/oauth2/callback` as its redirect URI.
-2. **Linear.** Make a personal API key, and note the key of the team issues go to (`ENG`).
-3. **Configure.** Copy `.env.example` to `.env` and fill it in. `node dist/cli.js secret`, after
-   `npm run build`, prints a `MAILROOM_SECRET` and a `MAILROOM_UI_TOKEN`.
+1. **Google Cloud.** Signed in as the Gmail account mailroom will read, create a project and
+   enable the Gmail API. In the Google Auth Platform, choose the **Personal** audience (or
+   External, in testing, with the account as a test user: see above). Create a client of type
+   Web application with `PUBLIC_URL/oauth2/callback` as its redirect URI, and copy its secret
+   then: Google shows it once. An Internal app, in a Workspace project, refuses a gmail.com
+   account with `org_internal`.
+2. **Linear.** Make a personal API key (Settings > Account > Security & Access); Read and
+   Create issues are enough. The team key is the prefix of its issues, `ENG` in `ENG-12`.
+3. **Configure.** Copy `.env.example` to `.env` and fill it in. For `MAILROOM_SECRET` and
+   `MAILROOM_UI_TOKEN`, `docker compose run --rm --no-deps mailroom node dist/cli.js secret`
+   prints both, or `node dist/cli.js secret` after `npm run build`.
 4. **Start.** `docker compose up`, or `npm ci && npm run build && npm start` with your own
-   Postgres. Open the page, sign in with the token, and connect Gmail.
+   Postgres. Open the page at exactly `PUBLIC_URL`, sign in with the token, and connect Gmail.
+5. **Try it from another account.** mailroom reads what arrives after connecting. Mail sent
+   from the connected account is skipped, aliases included, since Gmail labels it SENT.
 
 **Push instead of polling** needs a public HTTPS address. Create a Pub/Sub topic and grant
 `gmail-api-push@system.gserviceaccount.com` the Publisher role on it. Create a push subscription

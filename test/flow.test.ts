@@ -163,9 +163,9 @@ describe("the pipeline", () => {
     const rows = await t.messages();
     expect(rows.map((row) => [row.subject, row.status])).toEqual([
       ["Checkout broken", "proposed"],
-      ["Our November deals", "ignored"],
+      ["Our November deals", "skipped"],
       ["Thanks", "ignored"],
-      ["Note to self", "ignored"],
+      ["Note to self", "skipped"],
     ]);
     // The newsletter and the note to self never reached the model.
     expect(t.prompts).toHaveLength(2);
@@ -175,6 +175,31 @@ describe("the pipeline", () => {
     expect(html).toContain("Fix the checkout error on orders over 1,000,000 Gs.");
     expect(html).toContain("newsletter or mailing list (List-Unsubscribe)");
     expect(html).toContain("sent by the mailbox itself");
+    // A rule's stop and the model's "nothing to do" read differently.
+    expect(html).toContain(">skipped<");
+    expect(html).toContain(">not a task<");
+  });
+
+  it("reads one copy when Gmail holds two of the same email, and skips mail sent from an alias", async () => {
+    const t = await setup();
+    await t.connect();
+    const sameEmail = { from: "Ana <ana@example.com>", subject: "Checkout broken", text: "checkout fails, please fix", headers: { "Message-ID": "<abc@mail.example.com>" } };
+    t.google.deliver(sameEmail);
+    t.google.deliver(sameEmail);
+    // Sent from this Gmail account under another address: Gmail labels it SENT.
+    t.google.deliver({ from: "Franco <contact@francocazal.com>", subject: "Test", text: "please fix the checkout", labels: ["SENT", "INBOX"] });
+    await t.sync();
+
+    const rows = await t.messages();
+    expect(rows.map((row) => [row.subject, row.status])).toEqual([
+      ["Checkout broken", "proposed"],
+      ["Checkout broken", "skipped"],
+      ["Test", "skipped"],
+    ]);
+    expect(t.prompts).toHaveLength(1);
+    const html = await t.page();
+    expect(html).toContain("another copy of an email already read");
+    expect(html).toContain("sent from this account");
   });
 
   it("files the approved issue once, under an ID that comes from the proposal", async () => {

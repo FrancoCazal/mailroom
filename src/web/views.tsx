@@ -61,7 +61,7 @@ th{font-size:12px;font-weight:600;color:var(--muted)}
 tr:last-child td{border-bottom:0}
 td.when{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap}
 .outcome{font-family:var(--mono);font-size:12.5px}
-.outcome.filed{color:var(--stamp)} .outcome.failed{color:var(--bad)} .outcome.ignored,.outcome.rejected,.outcome.expired{color:var(--muted)}
+.outcome.filed{color:var(--stamp)} .outcome.failed{color:var(--bad)} .outcome.skipped,.outcome.ignored,.outcome.rejected,.outcome.expired{color:var(--muted)}
 @media (max-width:640px){td.when,th.when{display:none}}
 .login{max-width:360px;margin:12vh auto;display:grid;gap:12px}
 `;
@@ -219,6 +219,9 @@ const Proposal: FC<{ item: PendingView; team: string }> = ({ item, team }) => {
 
 const OUTCOME: Record<string, string> = {
   filed: "filed",
+  // A rule stopped it before the model: own mail, a copy, a newsletter.
+  skipped: "skipped",
+  // The model read it and found nothing to do.
   ignored: "not a task",
   rejected: "you said no",
   failed: "failed",

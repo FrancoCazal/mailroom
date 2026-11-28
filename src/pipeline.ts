@@ -119,7 +119,25 @@ async function setStatus(sql: Pick<Sql, "query">, id: string, status: string, pa
   );
 }
 
-const SKIP_LABELS = ["SENT", "DRAFT", "SPAM", "TRASH", "CHAT"];
+/** Mail in these places asks nothing of anyone, and why, as the page says it. */
+const SKIP_LABELS: Record<string, string> = {
+  SENT: "sent from this account",
+  DRAFT: "a draft",
+  SPAM: "in spam",
+  TRASH: "in the trash",
+  CHAT: "a chat message",
+};
+
+/** Gives a message its Message-ID; false when another copy already has it. */
+async function claimMessageId(sql: Pick<Sql, "query">, id: string, messageId: string): Promise<boolean> {
+  try {
+    await sql.query("update mailroom_messages set rfc_message_id = $2 where id = $1", [id, messageId]);
+    return true;
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") return false;
+    throw error;
+  }
+}
 
 /** The issue's description: the model's summary, then where it came from. */
 export function describeIssue(row: Pick<MessageRow, "sender" | "subject" | "received_at" | "link">, summary: string): string {
@@ -217,15 +235,20 @@ export function handlers(deps: Deps): Record<string, Handler> {
         link: email.link,
         body: email.text.slice(0, deps.maxEmailChars),
       };
-      const skipped = email.labelIds.find((label) => SKIP_LABELS.includes(label));
-      const rule = skipped
-        ? `in ${skipped}`
-        : addressOf(email.from) === row.mailbox
-          ? "sent by the mailbox itself"
-          : email.bulk;
+      // The copy that claims the Message-ID first is the one read; the order
+      // of the rules below does not change which copy that is.
+      const copy = email.messageId ? !(await claimMessageId(sql, row.id, email.messageId)) : false;
+      const label = email.labelIds.find((id) => id in SKIP_LABELS);
+      const rule = copy
+        ? "another copy of an email already read"
+        : label
+          ? SKIP_LABELS[label]
+          : addressOf(email.from) === row.mailbox
+            ? "sent by the mailbox itself"
+            : email.bulk;
       if (rule) {
-        await setStatus(sql, row.id, "ignored", { ...fields, error: null });
-        await event(sql, row.id, "ignored", { by: "rule", rule });
+        await setStatus(sql, row.id, "skipped", { ...fields, error: null });
+        await event(sql, row.id, "skipped", { rule });
         return;
       }
       await setStatus(sql, row.id, "fetched", fields);

@@ -14,6 +14,8 @@ export interface Email {
   receivedAt: Date;
   text: string;
   labelIds: string[];
+  /** The Message-ID header: the same in every copy of one email. */
+  messageId?: string;
   /** Why this is bulk or automatic mail, when its headers say so. */
   bulk?: string;
   link: string;
@@ -67,6 +69,7 @@ export function parseMessage(message: GmailMessage): Email {
   const html = plain ? undefined : findPart(payload, "text/html");
   const text = plain?.body?.data ? decode(plain.body.data) : html?.body?.data ? htmlToText(decode(html.body.data)) : (message.snippet ?? "");
   const bulk = bulkReason(payload);
+  const messageId = header(payload, "Message-ID")?.trim();
   return {
     id: message.id,
     threadId: message.threadId,
@@ -76,6 +79,7 @@ export function parseMessage(message: GmailMessage): Email {
     receivedAt: new Date(Number(message.internalDate ?? Date.now())),
     text: text.replace(/\r\n/g, "\n").trim(),
     labelIds: message.labelIds ?? [],
+    ...(messageId ? { messageId } : {}),
     ...(bulk ? { bulk } : {}),
     link: `https://mail.google.com/mail/u/0/#all/${message.id}`,
   };
