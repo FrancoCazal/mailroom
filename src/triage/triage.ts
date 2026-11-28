@@ -113,19 +113,28 @@ export function renderEmail(email: EmailForTriage, maxChars: number, today: Date
 export async function triage(
   model: LanguageModel,
   email: EmailForTriage,
-  options: { maxChars: number; today?: Date; signal?: AbortSignal },
+  /** True when the endpoint takes a JSON Schema in the request (MODEL_JSON_SCHEMA). */
+  options: { maxChars: number; today?: Date; signal?: AbortSignal; structuredOutputs?: boolean },
 ): Promise<Triage> {
+  const call = {
+    model,
+    system: SYSTEM,
+    prompt: renderEmail(email, options.maxChars, options.today ?? new Date()),
+    temperature: 0,
+    maxRetries: 2,
+    ...(options.signal ? { abortSignal: options.signal } : {}),
+  };
   try {
-    const { output } = await generateText({
-      model,
-      system: SYSTEM,
-      prompt: renderEmail(email, options.maxChars, options.today ?? new Date()),
-      output: Output.object({ schema: triageSchema }),
-      temperature: 0,
-      maxRetries: 2,
-      ...(options.signal ? { abortSignal: options.signal } : {}),
-    });
-    return output;
+    if (options.structuredOutputs) {
+      // The endpoint holds the model to the schema.
+      return (await generateText({ ...call, output: Output.object({ schema: triageSchema }) })).output;
+    }
+    // Plain JSON mode: asking for a schema the endpoint drops would only earn
+    // a warning, so mailroom asks for JSON and checks the schema itself.
+    const { output } = await generateText({ ...call, output: Output.json() });
+    const parsed = triageSchema.safeParse(output);
+    if (parsed.success) return parsed.data;
+    throw new Error(`The model's answer did not match the schema (${issuesOf(parsed.error)})`);
   } catch (error) {
     if (!NoObjectGeneratedError.isInstance(error)) throw error;
     const recovered = error.text ? fromText(error.text) : undefined;

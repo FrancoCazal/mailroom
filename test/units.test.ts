@@ -204,9 +204,11 @@ describe("the model's answer", () => {
   };
   const replying = (text: string) => {
     const prompts: string[] = [];
+    const formats: unknown[] = [];
     const model = new MockLanguageModelV4({
       doGenerate: async (options) => {
         prompts.push(JSON.stringify(options.prompt));
+        formats.push(options.responseFormat);
         return {
           content: [{ type: "text", text }],
           finishReason: { unified: "stop", raw: undefined },
@@ -215,8 +217,19 @@ describe("the model's answer", () => {
         };
       },
     });
-    return { model, prompts };
+    return { model, prompts, formats };
   };
+
+  it("sends the schema in the request only to an endpoint with structured outputs", async () => {
+    const plain = replying(JSON.stringify(answer));
+    await triage(plain.model, email, { maxChars: 1000 });
+    expect(plain.formats[0]).toMatchObject({ type: "json" });
+    expect((plain.formats[0] as { schema?: unknown }).schema).toBeUndefined();
+
+    const structured = replying(JSON.stringify(answer));
+    await triage(structured.model, email, { maxChars: 1000, structuredOutputs: true });
+    expect((structured.formats[0] as { schema?: { properties?: object } }).schema?.properties).toHaveProperty("dueDate");
+  });
 
   it("shows the model the schema, since plain JSON mode drops it from the request", async () => {
     const { model, prompts } = replying(JSON.stringify(answer));

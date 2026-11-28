@@ -34,7 +34,7 @@ async function inBatches<T, R>(items: T[], size: number, run: (item: T) => Promi
 
 const started = Date.now();
 const outputs = await inBatches(emails, 4, (email) =>
-  triage(model, { ...email, to: "team@example.com", receivedAt: TODAY }, { maxChars: 6000, today: TODAY }).catch(
+  triage(model, { ...email, to: "team@example.com", receivedAt: TODAY }, { maxChars: 6000, today: TODAY, structuredOutputs: MODEL_JSON_SCHEMA === "true" }).catch(
     (error: unknown) => (error instanceof Error ? error : new Error(String(error))) as Triage | Error,
   ),
 );

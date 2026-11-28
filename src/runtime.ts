@@ -83,6 +83,7 @@ export async function build(config: Config, options: BuildOptions = {}) {
     linear,
     team,
     model: options.model ?? provider.chatModel(config.MODEL_NAME),
+    structuredOutputs: config.MODEL_JSON_SCHEMA,
     owner: config.MAILROOM_OWNER,
     maxEmailChars: config.MODEL_MAX_EMAIL_CHARS,
     gmailFor,

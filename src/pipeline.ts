@@ -36,6 +36,8 @@ export interface Deps {
   linear: Linear;
   team: Team;
   model: LanguageModel;
+  /** The endpoint takes a JSON Schema in the request. */
+  structuredOutputs?: boolean;
   owner: string;
   maxEmailChars: number;
   /** A Gmail client for a connected mailbox, its token refreshed as needed. */
@@ -269,7 +271,7 @@ export function handlers(deps: Deps): Record<string, Handler> {
           receivedAt: row.received_at ? new Date(row.received_at) : clock(),
           text: row.body ?? "",
         },
-        { maxChars: deps.maxEmailChars, today: clock(), signal },
+        { maxChars: deps.maxEmailChars, today: clock(), signal, structuredOutputs: deps.structuredOutputs ?? false },
       );
       await event(sql, row.id, "triaged", {
         actionable: result.actionable,
