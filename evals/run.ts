@@ -33,11 +33,24 @@ async function inBatches<T, R>(items: T[], size: number, run: (item: T) => Promi
 }
 
 const started = Date.now();
+let done = 0;
+// Progress on stderr, so a slow free endpoint does not look like a hang. Each
+// email gets two minutes; past that it counts as an error, not a wait forever.
+process.stderr.write(`${MODEL_NAME}: 0/${emails.length}`);
 const outputs = await inBatches(emails, 4, (email) =>
-  triage(model, { ...email, to: "team@example.com", receivedAt: TODAY }, { maxChars: 6000, today: TODAY, structuredOutputs: MODEL_JSON_SCHEMA === "true" }).catch(
-    (error: unknown) => (error instanceof Error ? error : new Error(String(error))) as Triage | Error,
-  ),
+  triage(model, { ...email, to: "team@example.com", receivedAt: TODAY }, {
+    maxChars: 6000,
+    today: TODAY,
+    structuredOutputs: MODEL_JSON_SCHEMA === "true",
+    signal: AbortSignal.timeout(120_000),
+  })
+    .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))) as Triage | Error)
+    .finally(() => {
+      done += 1;
+      process.stderr.write(`\r${MODEL_NAME}: ${done}/${emails.length}`);
+    }),
 );
+process.stderr.write("\n");
 const { summary, graded } = summarize(emails, outputs);
 const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
 
