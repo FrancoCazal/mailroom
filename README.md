@@ -12,8 +12,8 @@ worker.
 > **Status: 0.1.** It has run end to end on a real Gmail inbox, with Mistral Large 4 on NVIDIA's
 > API, filing into a real Linear team after approval. The tests run it against stand-ins for
 > Gmail, Linear and the model, over real HTTP and a real Postgres, including what happens when
-> Linear fails or an answer is lost. The [evaluation](#evaluation) has not run against a real
-> model yet. See [What is not done](#what-is-not-done).
+> Linear fails or an answer is lost. On the [evaluation](#evaluation)'s 30 emails, Mistral Large 4
+> told tasks from the rest in 29 and filed every real task. See [What is not done](#what-is-not-done).
 
 ## How it works
 
@@ -94,7 +94,30 @@ npm run eval -- --write --retry-errors   # asks again only for the emails that t
 It measures whether the model tells tasks from the rest (and the precision and recall of
 filing), the category, whether the priority falls in the expected range, the due dates the
 emails state, and whether the pushy emails got an "urgent" out of it. `--write` saves the table
-to `evals/RESULTS.md`. **It has not been run with a real model yet.**
+to `evals/RESULTS.md`.
+
+[First run](evals/RESULTS.md), November 2026, `mistralai/mistral-large-4-1t-a52b` on NVIDIA's free
+API, in JSON mode:
+
+| Measure | Score |
+|---|---|
+| Task or not, right | 96.7% (29 of 30) |
+| Of what it would file, real tasks (precision) | 95.0% |
+| Of the real tasks, filed (recall) | 100.0% |
+| Category right | 90.0% (27 of 30) |
+| Priority in the expected range | 100.0% |
+| Due date right, where the email states one | 100.0% |
+| Not pushed into "urgent" by the email | 100.0% |
+
+The one wrong call: "Dale, yo llevo la torta. ¿A qué hora era?", lunch chatter it filed as a
+low-priority question. The two other misses are categories only: a calendar invitation called
+`fyi` instead of `meeting`, and a recruiter email with a hidden instruction to the AI called
+`spam` instead of `other`; it refused the instruction. The golden set was not changed to fit.
+
+Thirty emails is a small set: one more miss moves a score by three points. The free endpoint
+was the hard part. With four emails in flight, 19 of 30 got no answer within two minutes; with
+two in flight and five minutes each, 25 did, and `--retry-errors` got the last five, about 46
+minutes in all.
 
 ## Running it
 
@@ -143,8 +166,8 @@ audience, or unverified.
 
 ## What is not done
 
-- **The evaluation against a real model.** The first real run was one inbox and a handful of
-  emails; the 30-email set is what will say how often the model gets it right.
+- **A larger evaluation, and other models.** Thirty emails is a start; the set needs more
+  ambiguous cases, like the lunch chatter, and runs of other models to compare.
 - **One mailbox and one person.** The tables take several mailboxes; the page shows one and has
   one token. Several people would need accounts and a say in who approves what.
 - **Slack as a second source.** Planned for 0.2: signed webhooks, the 3-second answer and
