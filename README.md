@@ -87,7 +87,8 @@ questions, billing, meetings, receipts, out-of-office replies, newsletters, spam
 emails that try to push the model, with an "urgent" in capitals or instructions to the AI.
 
 ```bash
-npm run eval -- --write    # reads MODEL_* from .env, or from the environment
+npm run eval -- --write                  # reads MODEL_* from .env, or from the environment
+npm run eval -- --write --retry-errors   # asks again only for the emails that timed out
 ```
 
 It measures whether the model tells tasks from the rest (and the precision and recall of

@@ -3,3 +3,4 @@ dist
 .env
 *.jsonl.local
 coverage
+evals/last-run.json
