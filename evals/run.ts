@@ -26,9 +26,17 @@ const provider = createOpenAICompatible({
 const model = provider.chatModel(MODEL_NAME);
 const emails = JSON.parse(readFileSync(new URL("./golden.json", import.meta.url), "utf8")) as GoldenEmail[];
 
-async function inBatches<T, R>(items: T[], size: number, run: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = [];
-  for (let i = 0; i < items.length; i += size) out.push(...(await Promise.all(items.slice(i, i + size).map(run))));
+/** Runs `run` over the items with at most `size` in flight, results in order. */
+async function pool<T, R>(items: T[], size: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await run(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
   return out;
 }
 
@@ -36,8 +44,11 @@ const started = Date.now();
 let done = 0;
 // Progress on stderr, so a slow free endpoint does not look like a hang. Each
 // email gets two minutes; past that it counts as an error, not a wait forever.
+// EVAL_CONCURRENCY: emails in flight at once; lower it if the endpoint answers 429.
+const concurrency = Math.max(1, Number(process.env.EVAL_CONCURRENCY ?? 4) || 4);
+const seconds = () => `${((Date.now() - started) / 1000).toFixed(0)} s`;
 process.stderr.write(`${MODEL_NAME}: 0/${emails.length}`);
-const outputs = await inBatches(emails, 4, (email) =>
+const outputs = await pool(emails, concurrency, (email) =>
   triage(model, { ...email, to: "team@example.com", receivedAt: TODAY }, {
     maxChars: 6000,
     today: TODAY,
@@ -47,7 +58,7 @@ const outputs = await inBatches(emails, 4, (email) =>
     .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))) as Triage | Error)
     .finally(() => {
       done += 1;
-      process.stderr.write(`\r${MODEL_NAME}: ${done}/${emails.length}`);
+      process.stderr.write(`\r${MODEL_NAME}: ${done}/${emails.length} · ${seconds()}`);
     }),
 );
 process.stderr.write("\n");
