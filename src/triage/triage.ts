@@ -1,4 +1,4 @@
-import { generateText, type LanguageModel, Output } from "ai";
+import { generateText, type LanguageModel, NoObjectGeneratedError, Output } from "ai";
 import { z } from "zod";
 
 /**
@@ -56,7 +56,40 @@ Rules:
 - A question that needs a real answer from the team is actionable; a thank-you or an acknowledgement is not.
 - Write the title and the summary in the language of the email.
 - Set priority from what the email says, not from how loud it is: capital letters and "URGENT" in a subject do not make something urgent by themselves.
-- Never invent a deadline, a person or a detail the email does not contain.`;
+- Never invent a deadline, a person or a detail the email does not contain.
+
+Answer with one JSON object and nothing else, matching this JSON Schema:
+${JSON.stringify(z.toJSONSchema(triageSchema))}`;
+// The schema goes in the prompt as well as in the request: an endpoint without
+// structured outputs gets plain JSON mode, which drops the schema, and the
+// model would otherwise guess the field names.
+
+/** An answer the schema accepts, from text that wraps it in a code fence or a sentence. */
+function fromText(text: string): Triage | undefined {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  try {
+    const parsed = triageSchema.safeParse(JSON.parse(text.slice(start, end + 1)));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The schema's complaints, as "field: problem", for the log and the page. */
+function issuesOf(error: unknown): string {
+  for (let cause = error, depth = 0; cause && depth < 4; cause = (cause as { cause?: unknown }).cause, depth++) {
+    const issues = (cause as { issues?: { path: PropertyKey[]; message: string }[] }).issues;
+    if (Array.isArray(issues)) {
+      return issues
+        .slice(0, 4)
+        .map((issue) => `${issue.path.map(String).join(".") || "answer"}: ${issue.message}`)
+        .join("; ");
+    }
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 
 /** The user turn: the email inside tags, cut to the limit, with the date for relative deadlines. */
 export function renderEmail(email: EmailForTriage, maxChars: number, today: Date): string {
@@ -82,14 +115,21 @@ export async function triage(
   email: EmailForTriage,
   options: { maxChars: number; today?: Date; signal?: AbortSignal },
 ): Promise<Triage> {
-  const { output } = await generateText({
-    model,
-    system: SYSTEM,
-    prompt: renderEmail(email, options.maxChars, options.today ?? new Date()),
-    output: Output.object({ schema: triageSchema }),
-    temperature: 0,
-    maxRetries: 2,
-    ...(options.signal ? { abortSignal: options.signal } : {}),
-  });
-  return output;
+  try {
+    const { output } = await generateText({
+      model,
+      system: SYSTEM,
+      prompt: renderEmail(email, options.maxChars, options.today ?? new Date()),
+      output: Output.object({ schema: triageSchema }),
+      temperature: 0,
+      maxRetries: 2,
+      ...(options.signal ? { abortSignal: options.signal } : {}),
+    });
+    return output;
+  } catch (error) {
+    if (!NoObjectGeneratedError.isInstance(error)) throw error;
+    const recovered = error.text ? fromText(error.text) : undefined;
+    if (recovered) return recovered;
+    throw new Error(`The model's answer did not match the schema (${issuesOf(error.cause)})`);
+  }
 }

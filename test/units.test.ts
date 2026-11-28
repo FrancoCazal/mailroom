@@ -7,7 +7,8 @@ import { uuidFromKey } from "../src/linear/api.js";
 import { describeIssue } from "../src/pipeline.js";
 import { backoffMs, drain, Queue } from "../src/queue.js";
 import { decrypt, encrypt, sign, unsign } from "../src/secret.js";
-import { renderEmail } from "../src/triage/triage.js";
+import { MockLanguageModelV4 } from "ai/test";
+import { renderEmail, triage } from "../src/triage/triage.js";
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
 
@@ -186,5 +187,51 @@ describe("the job queue", () => {
     if (running) await queue.fail(running, new Error("timeout"));
     const { rows } = await db.query<{ state: string }>("select state from mailroom_jobs order by id");
     expect(rows.map((row) => row.state)).toEqual(["done", "queued"]);
+  });
+});
+
+describe("the model's answer", () => {
+  const email = { from: "Ana <ana@example.com>", to: "team@example.com", subject: "Checkout broken", receivedAt: new Date("2026-11-27T15:00:00Z"), text: "checkout fails, please fix" };
+  const answer = {
+    actionable: true,
+    category: "bug",
+    title: "Fix the checkout",
+    summary: "Ana says checkout fails.",
+    priority: 2,
+    dueDate: null,
+    confidence: 0.9,
+    reason: "A concrete failure.",
+  };
+  const replying = (text: string) => {
+    const prompts: string[] = [];
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        prompts.push(JSON.stringify(options.prompt));
+        return {
+          content: [{ type: "text", text }],
+          finishReason: { unified: "stop", raw: undefined },
+          usage: { inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 1, text: 1, reasoning: undefined } },
+          warnings: [],
+        };
+      },
+    });
+    return { model, prompts };
+  };
+
+  it("shows the model the schema, since plain JSON mode drops it from the request", async () => {
+    const { model, prompts } = replying(JSON.stringify(answer));
+    await triage(model, email, { maxChars: 1000 });
+    expect(prompts[0]).toContain("JSON Schema");
+    for (const field of ["actionable", "category", "dueDate", "confidence", "newsletter"]) expect(prompts[0]).toContain(field);
+  });
+
+  it("takes an answer wrapped in a code fence", async () => {
+    const { model } = replying(`Here it is:\n\`\`\`json\n${JSON.stringify(answer)}\n\`\`\``);
+    await expect(triage(model, email, { maxChars: 1000 })).resolves.toMatchObject({ actionable: true, title: "Fix the checkout" });
+  });
+
+  it("says which field is wrong when the answer does not fit", async () => {
+    const { model } = replying(JSON.stringify({ ...answer, priority: "high", is_task: true }));
+    await expect(triage(model, email, { maxChars: 1000 })).rejects.toThrow(/did not match the schema \(priority: /);
   });
 });
