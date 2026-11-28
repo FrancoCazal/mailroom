@@ -17,7 +17,7 @@
     "dev": "tsx --env-file-if-exists=.env src/cli.ts serve",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "eval": "tsx evals/run.ts",
+    "eval": "tsx --env-file-if-exists=.env evals/run.ts",
     "demo": "tsx scripts/demo.ts",
     "smoke": "tsx scripts/smoke.ts"
   },

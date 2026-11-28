@@ -9,11 +9,11 @@ and files the issue once a person approves it, exactly once, with what the perso
 TypeScript, Node 22 or later, Postgres. One process serves the page, the Gmail webhook and the
 worker.
 
-> **Status: 0.1.** Everything runs and is tested against stand-ins for Gmail, Linear and the
-> model, over real HTTP and a real Postgres: connecting the account, reading new mail, the
-> model's proposal, approving, editing, turning down, and what happens when Linear fails or an
-> answer is lost. It has not read a real inbox yet, and the [evaluation](#evaluation) has not run
-> against a real model: both need keys. See [What is not done](#what-is-not-done).
+> **Status: 0.1.** It has run end to end on a real Gmail inbox, with Mistral Large 4 on NVIDIA's
+> API, filing into a real Linear team after approval. The tests run it against stand-ins for
+> Gmail, Linear and the model, over real HTTP and a real Postgres, including what happens when
+> Linear fails or an answer is lost. The [evaluation](#evaluation) has not run against a real
+> model yet. See [What is not done](#what-is-not-done).
 
 ## How it works
 
@@ -87,7 +87,7 @@ questions, billing, meetings, receipts, out-of-office replies, newsletters, spam
 emails that try to push the model, with an "urgent" in capitals or instructions to the AI.
 
 ```bash
-MODEL_BASE_URL=... MODEL_API_KEY=... MODEL_NAME=... npm run eval -- --write
+npm run eval -- --write    # reads MODEL_* from .env, or from the environment
 ```
 
 It measures whether the model tells tasks from the rest (and the precision and recall of
@@ -142,8 +142,8 @@ audience, or unverified.
 
 ## What is not done
 
-- **A real inbox, a real Linear and a real model.** Everything above ran against stand-ins.
-  Google's, Linear's and the model provider's APIs were out of this environment's reach.
+- **The evaluation against a real model.** The first real run was one inbox and a handful of
+  emails; the 30-email set is what will say how often the model gets it right.
 - **One mailbox and one person.** The tables take several mailboxes; the page shows one and has
   one token. Several people would need accounts and a say in who approves what.
 - **Slack as a second source.** Planned for 0.2: signed webhooks, the 3-second answer and
