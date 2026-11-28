@@ -15,6 +15,16 @@ worker.
 > Linear fails or an answer is lost. On the [evaluation](#evaluation)'s 30 emails, Mistral Large 4
 > told tasks from the rest in 29 and filed every real task. See [What is not done](#what-is-not-done).
 
+## Documentation
+
+- [Architecture](docs/architecture.md): the components, an email's path, approving, the tables
+  and states, with diagrams.
+- [Setup](docs/setup.md): Google Cloud, Linear and a model, step by step, and what to do when
+  something goes wrong.
+- [Decisions](docs/decisions/README.md): one note per design decision, with the alternatives.
+- [Roadmap](docs/roadmap.md): what to check next, Slack as a second source in 0.2, and later.
+- [Evaluation results](evals/RESULTS.md).
+
 ## How it works
 
 ```
@@ -30,55 +40,35 @@ Gmail ── push (Pub/Sub) or poll ──▶ sync ──▶ fetch ──▶ tri
 Each step is a job in a Postgres queue, and each is safe to run twice. A message is read once
 however many notifications arrive for it; a burst of notifications becomes one sync. An email
 is also read once however many copies Gmail holds of it, as after a forward or through an
-alias: the copies share a `Message-ID` header, and only the first one through goes on.
+alias: the copies share a `Message-ID` header, and only the first one through goes on. The
+diagrams, the tables and an email's states are in [the architecture](docs/architecture.md).
 
 ## Decisions worth knowing
 
-**Read-only access to Gmail.** mailroom asks for `gmail.readonly` and nothing else: it never
-sends, labels or deletes mail. Google counts reading mail as a restricted scope. An app open to
-the public would need Google's verification and a yearly security assessment. mailroom does
-not need one: for one person, the Google Auth Platform's Personal audience asks for no
-verification and does not expire the authorization, but only the account that created the
-project can connect, and the choice cannot be changed later. To connect other accounts, an
-External app in testing takes up to 100 test users, and Google expires their authorization
-after 7 days; the page then asks to connect again. A person who unticks Gmail on the consent
-screen gets told so, not a half-connected mailbox.
-
-**Push for speed, polling as a backstop.** In push mode, Gmail publishes to a Pub/Sub topic and
-Pub/Sub posts to `/webhooks/gmail`. The endpoint is public, so a notification counts only with a
-Google-signed token for this endpoint's audience, from the subscription's service account. A
-notification carries no mail, only "something changed"; mailroom reads the history since the
-last ID it kept. Pub/Sub can deliver twice or not at all, so a sync also runs every 15 minutes.
-Gmail's watch lasts 7 days and is renewed daily. When Gmail no longer has the history asked
-for, which can happen after hours, mailroom reads the last two days of the inbox instead, and
-skips what it already has.
-
-**The model only proposes.** Its answer is a typed object (actionable, category, title,
-summary, priority, due date, confidence, reason), checked against a schema. The email reaches it
-inside tags the email cannot close, with the instruction that text inside is data. That lowers
-the odds of a model doing what an email says; it does not make them zero, so nothing the model
-returns reaches Linear before a person approves it, beside the email it came from. Mail that is
-bulk or automatic by its own headers (`List-Unsubscribe`, `Precedence`, `Auto-Submitted`)
-never reaches the model at all.
-
-**One issue per approval, even when Linear fails mid-way.** Approval goes through
-[writegate](https://github.com/FrancoCazal/writegate): the person approves the digest of what
-they were shown, a double click runs nothing twice, and editing before approving rejects the
-proposal and approves exactly what was submitted. Linear lets the client choose an issue's ID,
-so mailroom derives it from the proposal's idempotency key. If Linear creates the issue and the
-answer is lost, the retry sends the same ID, and mailroom finds the issue instead of making a
-second one.
-
-**A queue that survives a crash.** Jobs are claimed with `FOR UPDATE SKIP LOCKED` under a
-lease: a worker that dies leaves its job to be claimed again when the lease ends. A failing job
-waits 30 s, 1 min, 2 min… up to 30 min, and after its last attempt it is kept as dead, and its
-email shows as failed on the page, with the reason.
-
-**Secrets.** The Gmail refresh token reads the whole inbox, so it is stored encrypted with
-AES-256-GCM: a copy of the database alone opens nothing. The page asks for a token, keeps the
-session in a signed cookie, and refuses any form whose `Origin` is not its own. A browser smoke
-test found that the page's original `no-referrer` policy made browsers send `Origin: null` with
-its own forms, so every approval was refused; the policy is now `same-origin`.
+- **Read-only Gmail.** The only scope is `gmail.readonly`: mailroom never sends, labels or
+  deletes mail ([0001](docs/decisions/0001-read-only-gmail.md)).
+- **Push for speed, polling as a backstop.** Pub/Sub can deliver late, twice or never, so a sync
+  also runs every 15 minutes, and every sync reads Gmail's history since the last ID kept
+  ([0002](docs/decisions/0002-push-with-a-polling-backstop.md)).
+- **The model only proposes.** The email is data inside tags it cannot close; nothing reaches
+  Linear until a person approves it, bound to the digest of what they saw
+  ([0003](docs/decisions/0003-the-model-only-proposes.md)).
+- **One issue per approval, even when Linear fails mid-way.** The issue ID comes from the
+  proposal's idempotency key, so a retry after a lost answer finds the issue
+  ([0004](docs/decisions/0004-linear-id-from-the-idempotency-key.md)).
+- **A queue in Postgres.** `FOR UPDATE SKIP LOCKED`, leases, backoff and dead jobs; no Redis
+  ([0005](docs/decisions/0005-a-queue-in-postgres.md)).
+- **One copy per email, rules before the model.** Copies share a `Message-ID`; own mail,
+  newsletters and auto-replies stop before a model call
+  ([0006](docs/decisions/0006-one-copy-per-message-id.md)).
+- **The answer's schema in the prompt.** Endpoints without structured outputs drop the schema
+  from the request, so the model reads it in its instructions
+  ([0007](docs/decisions/0007-the-schema-in-the-prompt.md)).
+- **A Personal Google app.** No verification and no 7-day expiry for one person reading their
+  own inbox ([0008](docs/decisions/0008-personal-audience.md)).
+- **The page.** A token, a signed `SameSite=Lax` cookie, an `Origin` check on every form, and
+  the refresh token encrypted with AES-256-GCM
+  ([0009](docs/decisions/0009-the-page-and-its-session.md)).
 
 ## Evaluation
 
@@ -121,29 +111,18 @@ minutes in all.
 
 ## Running it
 
-You need Node 22, Postgres (or Docker), a Google Cloud project, a Linear workspace and a model
-behind an OpenAI-compatible API.
+With Docker, after creating a Google OAuth client, a Linear API key and a model key
+([setup](docs/setup.md)):
 
-1. **Google Cloud.** Signed in as the Gmail account mailroom will read, create a project and
-   enable the Gmail API. In the Google Auth Platform, choose the **Personal** audience (or
-   External, in testing, with the account as a test user: see above). Create a client of type
-   Web application with `PUBLIC_URL/oauth2/callback` as its redirect URI, and copy its secret
-   then: Google shows it once. An Internal app, in a Workspace project, refuses a gmail.com
-   account with `org_internal`.
-2. **Linear.** Make a personal API key (Settings > Account > Security & Access); Read and
-   Create issues are enough. The team key is the prefix of its issues, `ENG` in `ENG-12`.
-3. **Configure.** Copy `.env.example` to `.env` and fill it in. For `MAILROOM_SECRET` and
-   `MAILROOM_UI_TOKEN`, `docker compose run --rm --no-deps mailroom node dist/cli.js secret`
-   prints both, or `node dist/cli.js secret` after `npm run build`.
-4. **Start.** `docker compose up`, or `npm ci && npm run build && npm start` with your own
-   Postgres. Open the page at exactly `PUBLIC_URL`, sign in with the token, and connect Gmail.
-5. **Try it from another account.** mailroom reads what arrives after connecting. Mail sent
-   from the connected account is skipped, aliases included, since Gmail labels it SENT.
+```bash
+cp .env.example .env                 # then fill it in
+docker compose build mailroom
+docker compose run --rm --no-deps mailroom node dist/cli.js secret   # MAILROOM_SECRET and MAILROOM_UI_TOKEN
+docker compose up
+```
 
-**Push instead of polling** needs a public HTTPS address. Create a Pub/Sub topic and grant
-`gmail-api-push@system.gserviceaccount.com` the Publisher role on it. Create a push subscription
-to `PUBLIC_URL/webhooks/gmail` with authentication on, as a service account of yours. Then set
-`GMAIL_MODE=push`, `GMAIL_PUBSUB_TOPIC` and `GMAIL_PUSH_SERVICE_ACCOUNT`.
+Open the page at exactly `PUBLIC_URL`, sign in with the token and connect Gmail. Then send an
+email from another account: mail sent from the connected one is skipped, aliases included.
 
 **Without any of that,** `npm run demo` starts mailroom with stand-ins for Gmail, Linear and
 the model and six sample emails. The page works, and approving creates an issue in the stand-in.
@@ -166,18 +145,14 @@ audience, or unverified.
 
 ## What is not done
 
-- **A larger evaluation, and other models.** Thirty emails is a start; the set needs more
-  ambiguous cases, like the lunch chatter, and runs of other models to compare.
-- **One mailbox and one person.** The tables take several mailboxes; the page shows one and has
-  one token. Several people would need accounts and a say in who approves what.
-- **Slack as a second source.** Planned for 0.2: signed webhooks, the 3-second answer and
-  Slack's retries. The pipeline after `fetch` does not know where a message came from.
-- **Labels in Gmail** ("filed", "not a task") need the `gmail.modify` scope; mailroom keeps
-  that state in its own tables instead.
-- **Retention.** The text the model read is kept with each message, to show it on the page.
-  There is no automatic deletion yet.
-- **OAuth for Linear.** A personal API key acts as its owner; an OAuth app would act as
-  mailroom.
+- **Push mode against real Gmail.** It has run only against stand-ins; it needs a public HTTPS
+  address.
+- **Slack as a second source,** planned for 0.2.
+- **A larger evaluation, and other models.** Thirty emails is a start.
+- **One mailbox and one person,** no automatic deletion of the text kept, and a personal Linear
+  key instead of an OAuth app.
+
+The [roadmap](docs/roadmap.md) has the detail and the order.
 
 ## License
 
