@@ -20,8 +20,12 @@ decisions stay on the page. Each message is read once however many times Slack s
 ([0011](decisions/0011-a-slack-message-is-its-channel-and-ts.md)). The tests run it against a
 stand-in for Slack's Web API and Socket Mode, over a real WebSocket.
 
-To check: a real workspace, a real refresh of the connection after a few hours, and a model's
-judgement on Slack chatter, which the evaluation does not cover yet: its 30 cases are emails.
+First real run, November 29, 2026: in a test workspace, "el checkout tira 500 desde ayer en
+pedidos grandes, ¿lo pueden mirar?" posted in #work became a proposal from Mistral Large 4
+(high priority, bug, confidence 95%), with the sender's name and a link back to the message.
+
+To check: a real refresh of the connection after a few hours, and a model's judgement on Slack
+chatter, which the evaluation does not cover yet: its 30 cases are emails.
 
 Then:
 

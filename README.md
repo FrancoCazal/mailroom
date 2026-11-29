@@ -14,8 +14,9 @@ Socket Mode connection and the worker.
 > API, filing into a real Linear team after approval. The tests run it against stand-ins for
 > Gmail, Linear and the model, over real HTTP and a real Postgres, including what happens when
 > Linear fails or an answer is lost. On the [evaluation](#evaluation)'s 30 emails, Mistral Large 4
-> told tasks from the rest in 29 and filed every real task. Slack, new in 0.2, has run against a
-> stand-in for Slack's API and Socket Mode, not yet a real workspace. See
+> told tasks from the rest in 29 and filed every real task. Slack, new in 0.2, has run against a real
+> workspace: a request posted in a channel became a proposal, with the sender's name and a link
+> back to the message. See
 > [What is not done](#what-is-not-done).
 
 ## Documentation
@@ -179,8 +180,8 @@ event acknowledged only once stored, and tokens Slack refuses.
 
 - **Push mode against real Gmail.** It has run only against stand-ins; it needs a public HTTPS
   address.
-- **Slack against a real workspace.** It has run against a stand-in for Slack's API and Socket
-  Mode; the evaluation has no Slack cases yet.
+- **Slack over time.** It has run against a real workspace for minutes, not through a refresh of
+  the connection, and the evaluation has no Slack cases yet.
 - **A larger evaluation.** Thirty emails is a start; other models have run on it through
   switchboard, once each.
 - **One mailbox and one person,** no automatic deletion of the text kept, and a personal Linear
