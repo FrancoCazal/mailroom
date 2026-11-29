@@ -31,11 +31,13 @@ approval channel: decisions stay on the page.
 
 ## Later
 
-- **A larger evaluation.** More ambiguous cases, like the lunch chatter the model filed, held out
-  from any prompt change, and runs of other models to compare.
-- **switchboard as the model.** The model gateway planned as the next project: free endpoints
-  behind one URL, with routing by measured quality per task. mailroom would point
-  `MODEL_BASE_URL` at it.
+- **A larger evaluation.** More ambiguous cases, like the lunch chatter every model filed, held
+  out from any prompt change, and several runs per model, so differences of one email mean
+  something.
+- **switchboard as the model.** The evaluation has run through
+  [switchboard](https://github.com/FrancoCazal/switchboard), each model alone and through its
+  `private` profile ([results](../README.md#by-model-through-switchboard)). Next, the running
+  app: `MODEL_BASE_URL` pointed at it and a day of real mail.
 - **Several people and mailboxes.** The tables take several mailboxes; the page has one owner and
   one token. Several people need accounts and a say in who approves what.
 - **Retention.** The text the model read stays with each message, to show it on the page. It

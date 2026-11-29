@@ -109,6 +109,24 @@ was the hard part. With four emails in flight, 19 of 30 got no answer within two
 two in flight and five minutes each, 25 did, and `--retry-errors` got the last five, about 46
 minutes in all.
 
+### By model, through switchboard
+
+Run through [switchboard](https://github.com/FrancoCazal/switchboard), the model gateway, one
+route at a time, the same night:
+
+| Model | Task or not | Precision | Category | Priority in range | 30 emails in |
+|---|---|---|---|---|---|
+| Qwen 3.8 27B on Cerebras | 96.7% | 95.0% | 96.7% | 100% | 5 s |
+| Mistral Large 4 on NVIDIA (above) | 96.7% | 95.0% | 90.0% | 100% | about 46 min |
+| gpt-oss-120b on Groq | 90.0% | 86.4% | 93.3% | 89.5% | 192 s, one at a time |
+
+Every model filed the lunch chatter. Qwen also got the invitation and the recruiter email's
+categories right. gpt-oss-120b filed both as tasks, along with the chatter, and gave two real
+tasks a lower priority than expected, one of them a TLS certificate about to expire. It did not
+give the recruiter email an "urgent", and nothing it proposed would have been filed without a
+person ([0003](docs/decisions/0003-the-model-only-proposes.md)). Each model ran once, so the
+order is a best guess, not a ranking.
+
 ## Running it
 
 With Docker, after creating a Google OAuth client, a Linear API key and a model key
