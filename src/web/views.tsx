@@ -1,5 +1,6 @@
 import type { Child, FC } from "hono/jsx";
 import type { Issue } from "../linear/api.js";
+import type { SlackState } from "../runtime.js";
 import type { Triage } from "../triage/triage.js";
 
 /**
@@ -108,6 +109,8 @@ export interface PendingView {
   digest: string;
   expiresAt: Date;
   messageId: string;
+  /** gmail or slack. */
+  source: string;
   sender: string;
   subject: string;
   receivedAt: Date | null;
@@ -119,6 +122,7 @@ export interface PendingView {
 
 export interface RecentView {
   id: string;
+  source: string;
   at: Date;
   sender: string;
   subject: string;
@@ -149,7 +153,7 @@ const Proposal: FC<{ item: PendingView; team: string }> = ({ item, team }) => {
         {item.link ? (
           <p class="meta">
             <a href={item.link} target="_blank" rel="noopener noreferrer">
-              Open in Gmail ↗
+              {item.source === "slack" ? "Open in Slack ↗" : "Open in Gmail ↗"}
             </a>
           </p>
         ) : null}
@@ -231,11 +235,12 @@ const OUTCOME: Record<string, string> = {
 export const Dashboard: FC<{
   mailbox: MailboxView | undefined;
   team: string;
+  slack?: SlackState | undefined;
   pending: PendingView[];
   recent: RecentView[];
   dead: number;
   flash?: string | undefined;
-}> = ({ mailbox, team, pending, recent, dead, flash }) => (
+}> = ({ mailbox, team, slack, pending, recent, dead, flash }) => (
   <Page title={pending.length ? `(${pending.length}) mailroom` : "mailroom"}>
     <header class="top">
       <div class="brand">
@@ -244,11 +249,13 @@ export const Dashboard: FC<{
       <div class="status">
         {mailbox ? (
           <>
-            reading {mailbox.email} · {mailbox.mode === "push" ? "push" : "polling"} · issues go to {team}
+            reading {mailbox.email} · {mailbox.mode === "push" ? "push" : "polling"}
           </>
         ) : (
-          <>no mailbox connected · issues go to {team}</>
+          <>no mailbox connected</>
         )}
+        {slack ? <> · Slack {slack.team}{slack.connected ? "" : slack.stopped ? " stopped" : " connecting"}</> : null}
+        {" "}· issues go to {team}
       </div>
     </header>
 
@@ -268,9 +275,15 @@ export const Dashboard: FC<{
         after 7 days. <a href="/connect">Connect again</a>
       </p>
     ) : null}
+    {slack?.stopped ? (
+      <p class="notice bad">
+        Slack stopped accepting mailroom's connection ({slack.stopped}), so messages in {slack.team} are not being read. Check
+        SLACK_APP_TOKEN and that Socket Mode is on in the app's settings, then restart mailroom.
+      </p>
+    ) : null}
     {dead > 0 ? (
       <p class="notice bad">
-        {dead} step{dead === 1 ? "" : "s"} failed for good after every retry. The emails are marked failed below.
+        {dead} step{dead === 1 ? "" : "s"} failed for good after every retry. The messages are marked failed below.
       </p>
     ) : null}
 
@@ -278,7 +291,7 @@ export const Dashboard: FC<{
       Waiting for you <small>{pending.length}</small>
     </h2>
     {pending.length === 0 ? (
-      <p class="empty">Nothing to decide. New requests appear here as they arrive.</p>
+      <p class="empty">Nothing to decide. New requests appear here as they arrive, from email{slack ? " and Slack" : ""}.</p>
     ) : (
       pending.map((item) => <Proposal item={item} team={team} />)
     )}
@@ -287,13 +300,13 @@ export const Dashboard: FC<{
       Recently <small>last {recent.length}</small>
     </h2>
     {recent.length === 0 ? (
-      <p class="empty">No email handled yet.</p>
+      <p class="empty">Nothing handled yet.</p>
     ) : (
       <table>
         <thead>
           <tr>
             <th class="when">When</th>
-            <th>Email</th>
+            <th>Message</th>
             <th>Outcome</th>
           </tr>
         </thead>

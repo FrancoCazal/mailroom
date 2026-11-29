@@ -11,6 +11,9 @@ import { linearClient } from "./linear/api.js";
 import { createIssueGuard, type Deps, handlers, onDeadJob } from "./pipeline.js";
 import { type Handler, type Job, Queue } from "./queue.js";
 import { decrypt } from "./secret.js";
+import { SlackRefused, slackClient } from "./slack/api.js";
+import { runSocket } from "./slack/socket.js";
+import { receive, type SlackSource, slackHandlers } from "./slack/source.js";
 
 /** Builds mailroom from its configuration: the database, the clients, the guard. */
 export interface BuildOptions {
@@ -18,7 +21,16 @@ export interface BuildOptions {
   sql?: Sql;
   endpoints?: GoogleEndpoints;
   linearUrl?: string;
+  slackUrl?: string;
   model?: LanguageModel;
+}
+
+/** Where the Slack connection stands, for the page. */
+export interface SlackState {
+  team: string;
+  connected: boolean;
+  /** Set when Slack refused the tokens for good. */
+  stopped?: string;
 }
 
 export async function build(config: Config, options: BuildOptions = {}) {
@@ -75,6 +87,21 @@ export async function build(config: Config, options: BuildOptions = {}) {
     }, endpoints.gmail);
   }
 
+  // Slack, when both tokens are set: the bot token is checked now, so a wrong
+  // one stops the start with a reason, as a wrong Linear key does.
+  const slack = config.SLACK_BOT_TOKEN && config.SLACK_APP_TOKEN
+    ? slackClient({ bot: config.SLACK_BOT_TOKEN, app: config.SLACK_APP_TOKEN }, options.slackUrl)
+    : undefined;
+  const slackIdentity = slack
+    ? await slack.identity().catch((error: unknown) => {
+        throw new Error(
+          error instanceof SlackRefused
+            ? `Slack refused SLACK_BOT_TOKEN (${error.code}).`
+            : `Could not reach Slack to check SLACK_BOT_TOKEN: ${String(error)}`,
+        );
+      })
+    : undefined;
+
   const queue = new Queue(sql);
   const deps: Deps = {
     sql,
@@ -87,10 +114,16 @@ export async function build(config: Config, options: BuildOptions = {}) {
     owner: config.MAILROOM_OWNER,
     maxEmailChars: config.MODEL_MAX_EMAIL_CHARS,
     gmailFor,
+    ...(slackIdentity ? { slackTeam: slackIdentity.team } : {}),
   };
+  const slackSource: SlackSource | undefined = slackIdentity
+    ? { identity: slackIdentity, channels: config.SLACK_CHANNELS, maxChars: config.MODEL_MAX_EMAIL_CHARS }
+    : undefined;
+  const slackState: SlackState | undefined = slackIdentity ? { team: slackIdentity.team, connected: false } : undefined;
 
   const jobs: Record<string, Handler> = {
     ...handlers(deps),
+    ...(slack && slackSource ? slackHandlers({ sql, queue, slack, source: slackSource }) : {}),
     /** Push mode: Gmail's watch lasts 7 days; renewed daily, as Google advises. */
     async watch(job: Job) {
       const mailbox = String(job.payload.mailbox);
@@ -102,12 +135,45 @@ export async function build(config: Config, options: BuildOptions = {}) {
     },
   };
 
+  /**
+   * Reads Slack over Socket Mode until the signal aborts. Resolves once the
+   * first connection URL is in hand; a wrong app token throws here.
+   */
+  async function readSlack(signal: AbortSignal, log: (message: string) => void, backoffMs?: (attempt: number) => number) {
+    if (!slack || !slackSource || !slackState) return undefined;
+    const source = slackSource;
+    const state = slackState;
+    try {
+      return await runSocket({
+        open: () => slack.openConnection(),
+        onEvent: async (payload) => {
+          await receive(sql, queue, source, payload);
+        },
+        onState: (connected, stopped) => {
+          state.connected = connected;
+          if (stopped) state.stopped = stopped;
+        },
+        log,
+        signal,
+        ...(backoffMs ? { backoffMs } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        error instanceof SlackRefused
+          ? `Slack refused SLACK_APP_TOKEN (${error.code}): it needs connections:write, and Socket Mode on in the app's settings.`
+          : `Could not open a Socket Mode connection: ${String(error)}`,
+      );
+    }
+  }
+
   return {
     sql,
     deps,
     queue,
     endpoints,
     jobs,
+    slack: slackState,
+    readSlack,
     onError: (job: Job, error: unknown, outcome: "retry" | "dead") => {
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(`[mailroom] ${job.kind} #${job.id} ${outcome === "dead" ? "failed for good" : "will retry"}: ${message}\n`);

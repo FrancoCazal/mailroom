@@ -11,6 +11,7 @@ import type { Issue } from "../linear/api.js";
 import { approve, type Deps, editAndApprove, type IssueInput, reject, retry } from "../pipeline.js";
 import { constantTimeEqual, encrypt, sign, unsign } from "../secret.js";
 import type { Triage } from "../triage/triage.js";
+import type { SlackState } from "../runtime.js";
 import { Dashboard, Login, type PendingView, type RecentView } from "./views.js";
 
 export interface WebOptions {
@@ -29,6 +30,8 @@ export interface WebOptions {
   endpoints: GoogleEndpoints;
   /** Google's signing keys in production; a local set in tests. */
   pushKeys?: JWTVerifyGetKey;
+  /** Where Slack's connection stands, when Slack is a source. */
+  slack?: SlackState | undefined;
 }
 
 const SESSION = "mailroom_session";
@@ -151,11 +154,11 @@ export function createApp(options: WebOptions): Hono {
   app.get("/", async (c) => {
     const [mailboxes, pendingRows, recentRows, dead] = await Promise.all([
       sql.query<{ email: string; needs_reauth: boolean }>("select email, needs_reauth from mailroom_mailboxes order by connected_at limit 1"),
-      sql.query<{ id: string; proposal_id: string; sender: string; subject: string; received_at: string | Date | null; link: string | null; body: string | null; triage: Triage | null }>(
-        "select id, proposal_id, sender, subject, received_at, link, body, triage from mailroom_messages where status = 'proposed' order by received_at",
+      sql.query<{ id: string; source: string; proposal_id: string; sender: string; subject: string; received_at: string | Date | null; link: string | null; body: string | null; triage: Triage | null }>(
+        "select id, source, proposal_id, sender, subject, received_at, link, body, triage from mailroom_messages where status = 'proposed' order by received_at",
       ),
-      sql.query<{ id: string; updated_at: string | Date; sender: string | null; subject: string | null; status: string; issue: Issue | null; triage: Triage | null; error: string | null; proposal_id: string | null; link: string | null }>(
-        `select m.id, m.updated_at, m.sender, m.subject, m.status, m.issue, m.triage, m.error, m.proposal_id, m.link,
+      sql.query<{ id: string; source: string; updated_at: string | Date; sender: string | null; subject: string | null; status: string; issue: Issue | null; triage: Triage | null; error: string | null; proposal_id: string | null; link: string | null }>(
+        `select m.id, m.source, m.updated_at, m.sender, m.subject, m.status, m.issue, m.triage, m.error, m.proposal_id, m.link,
                 (select e.detail->>'rule' from mailroom_events e where e.message_id = m.id and e.kind in ('skipped', 'ignored') order by e.id desc limit 1) as rule
          from mailroom_messages m where status in ('filed', 'skipped', 'ignored', 'rejected', 'failed', 'expired') order by updated_at desc limit 30`,
       ),
@@ -172,6 +175,7 @@ export function createApp(options: WebOptions): Hono {
         digest: proposal.digest,
         expiresAt: new Date(proposal.expiresAt),
         messageId: row.id,
+        source: row.source,
         sender: row.sender,
         subject: row.subject,
         receivedAt: row.received_at ? new Date(row.received_at) : null,
@@ -183,6 +187,7 @@ export function createApp(options: WebOptions): Hono {
     }
     const recent: RecentView[] = recentRows.rows.map((row) => ({
       id: row.id,
+      source: row.source,
       at: new Date(row.updated_at),
       sender: row.sender ?? "",
       subject: row.subject ?? "",
@@ -202,6 +207,7 @@ export function createApp(options: WebOptions): Hono {
       <Dashboard
         mailbox={box ? { email: box.email, needsReauth: box.needs_reauth, mode: config.GMAIL_MODE } : undefined}
         team={deps.team.key}
+        slack={options.slack}
         pending={pending}
         recent={recent}
         dead={dead.length}

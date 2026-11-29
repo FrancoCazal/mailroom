@@ -13,21 +13,24 @@ and 29 of 30 right on the [evaluation](../evals/RESULTS.md). What comes next, in
 
 ## 0.2: Slack as a second source
 
-Messages in chosen Slack channels become proposals, as emails do. Slack is a source here, not an
-approval channel: decisions stay on the page.
+Built: messages in the channels the bot is invited to become proposals, as emails do, over
+Socket Mode instead of the Events API planned here, so no public address is needed
+([0010](decisions/0010-slack-over-socket-mode.md)). Slack is a source, not an approval channel:
+decisions stay on the page. Each message is read once however many times Slack sends it
+([0011](decisions/0011-a-slack-message-is-its-channel-and-ts.md)). The tests run it against a
+stand-in for Slack's Web API and Socket Mode, over a real WebSocket.
 
-- **A source interface first.** Today `sync` and `fetch` speak Gmail. They split into a source
-  that delivers messages (ID, sender, subject or channel, text, link back) and the pipeline after
-  it, which stays as it is. `mailroom_messages.source` already exists for this.
-- **Slack's Events API.** A request counts only with a valid `X-Slack-Signature`, an HMAC of the
-  timestamp and body under the app's signing secret, and a timestamp under five minutes old.
-- **Answer within 3 seconds.** Slack retries a slow answer, so the endpoint only queues a job and
-  answers at once; the work happens in the worker.
-- **Slack's retries.** A retried event carries `X-Slack-Retry-Num` and the same `event_id`; the
-  event ID becomes the message's key, so a retry reads nothing twice.
-- **Scopes:** `channels:history` for public channels, `groups:history` for private ones, and the
-  channels listed in the configuration.
-- The issue's description links to the Slack message, as it links to the email today.
+To check: a real workspace, a real refresh of the connection after a few hours, and a model's
+judgement on Slack chatter, which the evaluation does not cover yet: its 30 cases are emails.
+
+Then:
+
+- **Slack cases in the evaluation,** requests, questions and chatter from channels, scored like
+  the emails.
+- **The Events API as an option,** for mailroom on a server: the same handler behind a signed
+  HTTP endpoint.
+- **Threads as context.** A reply in a thread is read alone today; the message it answers would
+  help the model.
 
 ## Later
 

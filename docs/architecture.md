@@ -1,8 +1,9 @@
 # Architecture
 
 mailroom is one Node process and one Postgres database. The process serves the page, takes
-Gmail's push notifications and runs a worker; every step of an email's path is a job in a queue
-kept in Postgres. Nothing the model returns reaches Linear before a person approves it.
+Gmail's push notifications, holds a Socket Mode connection to Slack when Slack is a source, and
+runs a worker; every step of a message's path is a job in a queue kept in Postgres. Nothing the
+model returns reaches Linear before a person approves it.
 
 ## Components
 
@@ -10,12 +11,14 @@ kept in Postgres. Nothing the model returns reaches Linear before a person appro
 flowchart LR
   gmail["Gmail API"]
   pubsub["Google Pub/Sub"]
+  slack["Slack"]
   person(("Person"))
 
   subgraph proc["mailroom process"]
     hook["/webhooks/gmail"]
     timer["Sync timer<br/>poll or backstop"]
-    worker["Worker<br/>sync · fetch · triage"]
+    socket["Slack socket<br/>Socket Mode"]
+    worker["Worker<br/>sync · fetch · slack_fetch · triage"]
     web["Page"]
     guard["writegate guard"]
   end
@@ -28,7 +31,10 @@ flowchart LR
   pubsub -- "push, OIDC token" --> hook
   hook -- "queue a sync" --> db
   timer -- "queue a sync" --> db
+  slack -- "events, over a WebSocket<br/>mailroom opened" --> socket
+  socket -- "store the message" --> db
   db -- "due jobs" --> worker
+  worker -. "names, permalink" .-> slack
   worker -. "read history and mail" .-> gmail
   worker -- "one email" --> model
   worker -- "propose" --> guard
@@ -46,6 +52,8 @@ flowchart LR
 | Triage | `src/triage/triage.ts` | One model call per email: a task or not, and the issue it would be |
 | Guard | [writegate](https://github.com/FrancoCazal/writegate) | Holds each proposal until a person decides, binds the approval to what they saw, runs the write once |
 | Gmail client | `src/gmail/` | OAuth with PKCE, history sync, message parsing, push verification |
+| Slack socket | `src/slack/socket.ts` | Opens and reopens the Socket Mode connection; acknowledges each event once it is stored |
+| Slack source | `src/slack/source.ts`, `src/slack/api.ts` | Which messages to store, `slack_fetch`, and the Web API calls for names and permalinks |
 | Linear client | `src/linear/api.ts` | Team lookup, issue lookup by ID, issue creation |
 
 ## An email's path
@@ -79,6 +87,45 @@ flowchart TD
 4. **propose** turns the answer into a proposed issue: title, description in Markdown with a
    link back to the email, priority, and a due date unless it is already past. writegate keeps
    it until a person decides.
+
+## A Slack message's path
+
+```mermaid
+sequenceDiagram
+  participant S as Slack
+  participant K as Socket
+  participant D as Postgres
+  participant W as Worker
+  participant M as Model
+
+  S->>K: events_api envelope with a channel message
+  K->>K: a person's message, not a bot's, not mailroom's?
+  K->>D: insert slack:team:channel:ts if new, and queue slack_fetch
+  K-->>S: acknowledge the envelope
+  W->>D: claim slack_fetch
+  W->>S: users.info, conversations.info, chat.getPermalink
+  W->>D: names, mentions as names and the link, then queue triage
+  W->>M: the message, as a Slack message
+  M-->>W: a task or not, and the issue
+  W->>D: proposed, waiting on the page
+```
+
+From triage on, a Slack message goes the email's way: the same proposal, the same page, the same
+single filing ([0010](decisions/0010-slack-over-socket-mode.md)). The differences:
+
+- **Identity.** The row is `slack:<team>:<channel>:<ts>`, which every delivery of the message
+  shares; Slack's retries and a second delivery find it and queue nothing
+  ([0011](decisions/0011-a-slack-message-is-its-channel-and-ts.md)).
+- **Acknowledgement after storing.** An event whose insert fails is not acknowledged, and Slack
+  sends it again.
+- **What is dropped at once:** bots, mailroom's own messages, edits, joins and empty text. A bot
+  posting as a user, and a channel outside `SLACK_CHANNELS`, stop at `slack_fetch` as `skipped`,
+  with the reason on the page.
+- **The prompt.** The model gets the same rules with "message" for "email", a channel instead of
+  a subject, and chatter named as not a task. The email prompt the evaluation measured is
+  unchanged.
+- **The issue** says "Channel" and "Posted" instead of "Subject" and "Received", and links to the
+  message in Slack.
 
 ## Approving
 
@@ -117,14 +164,16 @@ mailroom keeps four tables of its own; writegate keeps its proposals and audit l
 | Table | One row per | Holds |
 |---|---|---|
 | `mailroom_mailboxes` | Connected Gmail account | Address, refresh token encrypted with AES-256-GCM, last history ID, watch expiry, whether Google revoked access |
-| `mailroom_messages` | Email that reached the inbox | Gmail ID and thread, `Message-ID`, sender, subject, date, link, the text the model read (cut to `MODEL_MAX_EMAIL_CHARS`), status, the model's answer, proposal ID, the Linear issue, the last error |
+| `mailroom_messages` | An email that reached the inbox, or a Slack message in a channel read | Source (`gmail` or `slack`), Gmail ID and thread or Slack `ts` and thread, `Message-ID`, sender, subject or channel, date, link, the text the model read (cut to `MODEL_MAX_EMAIL_CHARS`), status, the model's answer, proposal ID, the Linear issue, the last error |
 | `mailroom_jobs` | Unit of work | Kind, key, payload, state, when it is due, attempts, lease, last error |
 | `mailroom_events` | Step in a message's history | What happened and when, for the page and for whoever asks why |
 
 `mailroom_messages` has a unique index on `(mailbox, rfc_message_id)`: the first copy of an
 email to claim its `Message-ID` is the one that goes on.
 
-### An email's status
+### A message's status
+
+The same for emails and Slack messages; for Slack, `fetch` is `slack_fetch`.
 
 ```mermaid
 stateDiagram-v2

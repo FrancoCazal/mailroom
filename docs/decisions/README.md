@@ -14,3 +14,5 @@ costs. Each starts with a one-line summary.
 | [0007](0007-the-schema-in-the-prompt.md) | The answer's schema goes in the prompt |
 | [0008](0008-personal-audience.md) | A Personal app in the Google Auth Platform |
 | [0009](0009-the-page-and-its-session.md) | The page: a token, a signed cookie and an Origin check |
+| [0010](0010-slack-over-socket-mode.md) | Slack over Socket Mode, not the Events API |
+| [0011](0011-a-slack-message-is-its-channel-and-ts.md) | A Slack message is its channel and ts |

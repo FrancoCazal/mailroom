@@ -105,6 +105,50 @@ aliases included, and reads only what arrives after connecting. Within one poll 
 reload the page: a request shows as a proposal; a thank-you shows under *Recently* as "not a
 task". Approve the proposal and the issue appears in Linear.
 
+## Slack
+
+Optional: messages in Slack channels become proposals too, through Socket Mode, so mailroom needs
+no public address for it ([why](decisions/0010-slack-over-socket-mode.md)). A free workspace made
+for trying it keeps real conversations out of screenshots.
+
+1. At [api.slack.com/apps](https://api.slack.com/apps): **Create New App → From a manifest**,
+   pick the workspace, and paste:
+
+   ```json
+   {
+     "display_information": { "name": "mailroom", "description": "Turns requests in Slack into Linear issues, after a person approves them." },
+     "features": { "bot_user": { "display_name": "mailroom", "always_online": false } },
+     "oauth_config": { "scopes": { "bot": ["channels:history", "groups:history", "channels:read", "groups:read", "users:read"] } },
+     "settings": {
+       "event_subscriptions": { "bot_events": ["message.channels", "message.groups"] },
+       "socket_mode_enabled": true,
+       "org_deploy_enabled": false,
+       "token_rotation_enabled": false
+     }
+   }
+   ```
+
+   The history scopes read messages, the read scopes give channel and people's names. Nothing
+   lets mailroom post.
+2. **Basic Information → App-Level Tokens → Generate Token and Scopes**: any name, the scope
+   `connections:write`. That is `SLACK_APP_TOKEN`, `xapp-...`.
+3. **Install App → Install to Workspace**. The **Bot User OAuth Token** is `SLACK_BOT_TOKEN`,
+   `xoxb-...`.
+4. In `.env`:
+
+   ```
+   SLACK_BOT_TOKEN=xoxb-...
+   SLACK_APP_TOKEN=xapp-...
+   SLACK_CHANNELS=
+   ```
+
+   `SLACK_CHANNELS` narrows what is read, by name or ID, comma-separated; empty reads every
+   channel the bot is in.
+5. Recreate the container (`docker compose up -d --force-recreate`). The log says
+   `reading Slack <workspace> over Socket Mode`, and the page's header shows the workspace.
+6. In a channel: `/invite @mailroom`, then post a request from your own account. It shows on the
+   page as a proposal, with *Open in Slack*; a "thanks!" shows under *Recently* as "not a task".
+
 ## Push mode
 
 Push needs mailroom reachable over public HTTPS: a server, or a tunnel to your machine such as
@@ -147,4 +191,8 @@ Recreating the container without building keeps the old code.
 | `triage will retry: The model's answer did not match the schema (...)` | The model answered with other fields | Try another model; set `MODEL_JSON_SCHEMA=true` only if the endpoint supports structured outputs |
 | The log still shows old behaviour after `git pull` | The container was recreated without rebuilding | `docker compose build mailroom`, then recreate |
 | NVIDIA answers 403 with a key that works elsewhere | An account access problem NVIDIA has reported since August 2026 | Write to help@build.nvidia.com, or use another provider |
+| `Slack needs both SLACK_BOT_TOKEN (xoxb-) and SLACK_APP_TOKEN (xapp-), or neither.` | One of the two is empty | Both, from steps 2 and 3 of Slack's setup, or neither |
+| `Slack refused SLACK_BOT_TOKEN (invalid_auth)` at start | The bot token is wrong, or the app was reinstalled and the token changed | Copy the Bot User OAuth Token again |
+| `Slack refused SLACK_APP_TOKEN (...)` at start | The app-level token lacks `connections:write`, or Socket Mode is off | Generate the token with that scope; turn Socket Mode on under *Socket Mode* |
+| Nothing from a Slack channel reaches the page | The bot is not in the channel, or the channel is not in `SLACK_CHANNELS` | `/invite @mailroom` in it; check *Recently* for "is not in SLACK_CHANNELS" |
 | The evaluation stalls or many emails time out | The free endpoint is slow or queueing | `EVAL_CONCURRENCY=2`, `EVAL_TIMEOUT_SECONDS=300`, then `npm run eval -- --write --retry-errors` |

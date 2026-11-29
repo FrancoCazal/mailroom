@@ -230,3 +230,120 @@ export const notActionable = (reason = "It only informs."): Triage => ({
   confidence: 0.9,
   reason,
 });
+
+/**
+ * A stand-in for Slack: the Web API methods mailroom calls, and Socket Mode
+ * over a real WebSocket, with the envelopes and acknowledgements Slack uses.
+ */
+export async function fakeSlack() {
+  const { WebSocketServer } = await import("ws");
+  const users = new Map<string, { name: string; real_name?: string; is_bot?: boolean }>([
+    ["U01ANA", { name: "ana", real_name: "Ana Pérez" }],
+    ["U02FRANCO", { name: "franco", real_name: "Franco Cazal" }],
+    ["U03DEPLOY", { name: "deploybot", real_name: "Deploy Bot", is_bot: true }],
+    ["U04MAILROOM", { name: "mailroom", is_bot: true }],
+  ]);
+  const channels = new Map<string, { name: string; is_private?: boolean }>([
+    ["C01SUPPORT", { name: "support" }],
+    ["C02RANDOM", { name: "random" }],
+    ["G03OPS", { name: "ops", is_private: true }],
+  ]);
+  const calls: string[] = [];
+  const acks: string[] = [];
+  const sockets: import("ws").WebSocket[] = [];
+  const ackWaiters = new Map<string, () => void>();
+  let connections = 0;
+  let envelopes = 0;
+  let tickets = 0;
+
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+    req.on("end", () => {
+      const method = (req.url ?? "").replace(/^\/api\//, "").split("?")[0] ?? "";
+      const params = new URLSearchParams(body);
+      const token = (req.headers.authorization ?? "").replace(/^Bearer /, "");
+      calls.push(method);
+      const ok = (value: Record<string, unknown>) => json(res, 200, { ok: true, ...value });
+      const no = (error: string) => json(res, 200, { ok: false, error });
+      if (method === "apps.connections.open") {
+        if (token !== "xapp-test") return no(token.startsWith("xoxb-") ? "not_allowed_token_type" : "invalid_auth");
+        return ok({ url: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/link/?ticket=${++tickets}` });
+      }
+      if (token !== "xoxb-test") return no("invalid_auth");
+      if (method === "auth.test") return ok({ user_id: "U04MAILROOM", bot_id: "B04MAILROOM", team_id: "T0ACME", team: "Acme" });
+      if (method === "users.info") {
+        const user = users.get(params.get("user") ?? "");
+        return user ? ok({ user: { id: params.get("user"), ...user } }) : no("user_not_found");
+      }
+      if (method === "conversations.info") {
+        const channel = channels.get(params.get("channel") ?? "");
+        return channel ? ok({ channel: { id: params.get("channel"), ...channel } }) : no("channel_not_found");
+      }
+      if (method === "chat.getPermalink") {
+        const channel = params.get("channel") ?? "";
+        const ts = params.get("message_ts") ?? "";
+        return ok({ channel, permalink: `https://acme.slack.com/archives/${channel}/p${ts.replace(".", "")}` });
+      }
+      return no("unknown_method");
+    });
+  });
+  const wss = new WebSocketServer({ server, path: "/link/" });
+  wss.on("connection", (socket) => {
+    connections++;
+    sockets.push(socket);
+    socket.send(JSON.stringify({ type: "hello", num_connections: 1, connection_info: { app_id: "A04MAILROOM" } }));
+    socket.on("message", (data) => {
+      const { envelope_id } = JSON.parse(String(data)) as { envelope_id?: string };
+      if (!envelope_id) return;
+      acks.push(envelope_id);
+      ackWaiters.get(envelope_id)?.();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  const open = () => sockets.filter((socket) => socket.readyState === socket.OPEN).at(-1);
+  const until = async (check: () => boolean, what: string) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    if (!check()) throw new Error(`fake Slack: timed out waiting for ${what}`);
+  };
+
+  return {
+    url: `${url}/api`,
+    calls,
+    acks,
+    connections: () => connections,
+    /** Resolves when mailroom holds an open connection, count of them so far at least n. */
+    connected: (n = 1) => until(() => connections >= n && open() !== undefined, `connection ${n}`),
+    /** Sends a message event; resolves with its envelope ID once mailroom acknowledges it. */
+    async post(event: Record<string, unknown>, options: { eventId?: string; retry?: number } = {}) {
+      await until(() => open() !== undefined, "an open connection");
+      const envelope = `env-${++envelopes}`;
+      const acked = new Promise<void>((resolve) => ackWaiters.set(envelope, resolve));
+      open()?.send(
+        JSON.stringify({
+          envelope_id: envelope,
+          type: "events_api",
+          accepts_response_payload: false,
+          retry_attempt: options.retry ?? 0,
+          retry_reason: options.retry ? "timeout" : "",
+          payload: { team_id: "T0ACME", event_id: options.eventId ?? `Ev${envelopes}`, type: "event_callback", event },
+        }),
+      );
+      await Promise.race([
+        acked,
+        new Promise((_, reject) => setTimeout(() => reject(new Error(`fake Slack: ${envelope} was not acknowledged`)), 2000)),
+      ]);
+      return envelope;
+    },
+    disconnect(reason: "refresh_requested" | "warning" | "link_disabled") {
+      open()?.send(JSON.stringify({ type: "disconnect", reason, debug_info: { host: "fake" } }));
+    },
+    close: async () => {
+      for (const socket of sockets) socket.terminate();
+      await new Promise<void>((resolve) => wss.close(() => resolve()));
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}

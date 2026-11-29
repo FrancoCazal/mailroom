@@ -1,47 +1,54 @@
 # mailroom
 
-Every email is an envelope with a task inside. mailroom reads a Gmail inbox, asks a model
-whether each email asks for something to be done, proposes the Linear issue that would track it,
-and files the issue once a person approves it, exactly once, with what the person saw.
+Every email is an envelope with a task inside. mailroom reads a Gmail inbox, and the Slack
+channels you invite it to, asks a model whether each message asks for something to be done,
+proposes the Linear issue that would track it, and files the issue once a person approves it,
+exactly once, with what the person saw.
 
 ![Three proposals waiting: a bug report, a feature request and a certificate about to expire](docs/mailroom.png)
 
-TypeScript, Node 22 or later, Postgres. One process serves the page, the Gmail webhook and the
-worker.
+TypeScript, Node 22 or later, Postgres. One process serves the page, the Gmail webhook, Slack's
+Socket Mode connection and the worker.
 
-> **Status: 0.1.** It has run end to end on a real Gmail inbox, with Mistral Large 4 on NVIDIA's
+> **Status: 0.2.** It has run end to end on a real Gmail inbox, with Mistral Large 4 on NVIDIA's
 > API, filing into a real Linear team after approval. The tests run it against stand-ins for
 > Gmail, Linear and the model, over real HTTP and a real Postgres, including what happens when
 > Linear fails or an answer is lost. On the [evaluation](#evaluation)'s 30 emails, Mistral Large 4
-> told tasks from the rest in 29 and filed every real task. See [What is not done](#what-is-not-done).
+> told tasks from the rest in 29 and filed every real task. Slack, new in 0.2, has run against a
+> stand-in for Slack's API and Socket Mode, not yet a real workspace. See
+> [What is not done](#what-is-not-done).
 
 ## Documentation
 
 - [Architecture](docs/architecture.md): the components, an email's path, approving, the tables
   and states, with diagrams.
-- [Setup](docs/setup.md): Google Cloud, Linear and a model, step by step, and what to do when
-  something goes wrong.
+- [Setup](docs/setup.md): Google Cloud, Linear, a model and Slack, step by step, and what to do
+  when something goes wrong.
 - [Decisions](docs/decisions/README.md): one note per design decision, with the alternatives.
-- [Roadmap](docs/roadmap.md): what to check next, Slack as a second source in 0.2, and later.
+- [Roadmap](docs/roadmap.md): what to check next, what Slack still needs, and later.
 - [Evaluation results](evals/RESULTS.md).
 
 ## How it works
 
 ```
-Gmail ── push (Pub/Sub) or poll ──▶ sync ──▶ fetch ──▶ triage ──▶ proposal ──▶ page ──▶ Linear
-         history since last ID       │        │          │            │          │
-                                     │        │          │            │          └─ approve, edit or say no
-                                     │        │          │            └─ writegate: waits for a person
-                                     │        │          └─ the model: a task or not; title, summary, priority, due date
-                                     │        └─ newsletters, auto-replies and own mail stop here, by their headers
-                                     └─ each new message becomes a row, once
+Gmail ── push or poll ──▶ sync ────▶ fetch ────────┐
+                                                   ├──▶ triage ──▶ proposal ──▶ page ──▶ Linear
+Slack ── Socket Mode ───▶ receive ─▶ slack_fetch ──┘
 ```
 
-Each step is a job in a Postgres queue, and each is safe to run twice. A message is read once
+- **sync** and **receive** make each new message a row, once.
+- **fetch** and **slack_fetch** apply the rules before any model call: newsletters, auto-replies
+  and own mail for Gmail, by their headers; bots posting as people and channels left out for
+  Slack, whose bots and edits **receive** already dropped.
+- **triage** is the model: a task or not, and the title, summary, priority and due date.
+- **proposal** is writegate holding the write until a person decides on the **page**: approve,
+  edit or say no. Approving creates the Linear issue, once.
+
+Each step after **receive** is a job in a Postgres queue, and each is safe to run twice. A message is read once
 however many notifications arrive for it; a burst of notifications becomes one sync. An email
 is also read once however many copies Gmail holds of it, as after a forward or through an
 alias: the copies share a `Message-ID` header, and only the first one through goes on. The
-diagrams, the tables and an email's states are in [the architecture](docs/architecture.md).
+diagrams, the tables and a message's states are in [the architecture](docs/architecture.md).
 
 ## Decisions worth knowing
 
@@ -69,6 +76,10 @@ diagrams, the tables and an email's states are in [the architecture](docs/archit
 - **The page.** A token, a signed `SameSite=Lax` cookie, an `Origin` check on every form, and
   the refresh token encrypted with AES-256-GCM
   ([0009](docs/decisions/0009-the-page-and-its-session.md)).
+- **Slack over Socket Mode.** mailroom opens the connection, so it needs no public address;
+  each event is acknowledged only once stored, and a message is keyed by channel and `ts`, so a
+  resent event is read once ([0010](docs/decisions/0010-slack-over-socket-mode.md),
+  [0011](docs/decisions/0011-a-slack-message-is-its-channel-and-ts.md)).
 
 ## Evaluation
 
@@ -159,14 +170,19 @@ the note to self that never reach the model, approving, a double click, an appro
 arguments, editing, turning down, a lost answer from Linear, Linear down and a retry, an email
 that talks the model into a hostile proposal, repeated syncs, lost history, a revoked
 authorization, a cross-site form, and push tokens from the wrong account, for the wrong
-audience, or unverified.
+audience, or unverified. For Slack, against a stand-in for its Web API and Socket Mode over a
+real WebSocket: a request in a channel through to a filed issue with a link back, the same
+message sent three times, bots, edits, joins and channels left out, a refreshed connection, an
+event acknowledged only once stored, and tokens Slack refuses.
 
 ## What is not done
 
 - **Push mode against real Gmail.** It has run only against stand-ins; it needs a public HTTPS
   address.
-- **Slack as a second source,** planned for 0.2.
-- **A larger evaluation, and other models.** Thirty emails is a start.
+- **Slack against a real workspace.** It has run against a stand-in for Slack's API and Socket
+  Mode; the evaluation has no Slack cases yet.
+- **A larger evaluation.** Thirty emails is a start; other models have run on it through
+  switchboard, once each.
 - **One mailbox and one person,** no automatic deletion of the text kept, and a personal Linear
   key instead of an OAuth app.
 

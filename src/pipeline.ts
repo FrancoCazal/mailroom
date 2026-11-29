@@ -42,6 +42,8 @@ export interface Deps {
   maxEmailChars: number;
   /** A Gmail client for a connected mailbox, its token refreshed as needed. */
   gmailFor(mailbox: string): Promise<Gmail>;
+  /** The Slack workspace's name, when Slack is a source. */
+  slackTeam?: string;
   clock?: () => Date;
 }
 
@@ -90,6 +92,8 @@ export function createIssueGuard(options: { sql: Sql; linear: Linear; team: Team
 
 export interface MessageRow {
   id: string;
+  /** gmail or slack. */
+  source: string;
   mailbox: string;
   external_id: string;
   sender: string | null;
@@ -142,16 +146,20 @@ async function claimMessageId(sql: Pick<Sql, "query">, id: string, messageId: st
 }
 
 /** The issue's description: the model's summary, then where it came from. */
-export function describeIssue(row: Pick<MessageRow, "sender" | "subject" | "received_at" | "link">, summary: string): string {
+export function describeIssue(
+  row: Pick<MessageRow, "sender" | "subject" | "received_at" | "link"> & { source?: string },
+  summary: string,
+): string {
   const received = row.received_at ? new Date(row.received_at).toISOString().slice(0, 16).replace("T", " ") : "";
+  const slack = row.source === "slack";
   return [
     summary.trim(),
     "",
     "---",
     `**From:** ${row.sender ?? ""}  `,
-    `**Subject:** ${row.subject ?? ""}  `,
-    `**Received:** ${received} UTC  `,
-    row.link ? `[Open the email in Gmail](${row.link})` : "",
+    slack ? `**Channel:** ${row.subject ?? ""}  ` : `**Subject:** ${row.subject ?? ""}  `,
+    `**${slack ? "Posted" : "Received"}:** ${received} UTC  `,
+    row.link ? (slack ? `[Open the message in Slack](${row.link})` : `[Open the email in Gmail](${row.link})`) : "",
     "",
     "_Filed by mailroom after a person approved it._",
   ]
@@ -266,10 +274,11 @@ export function handlers(deps: Deps): Record<string, Handler> {
         deps.model,
         {
           from: row.sender ?? "",
-          to: row.mailbox,
+          to: row.source === "slack" ? (deps.slackTeam ?? "Slack") : row.mailbox,
           subject: row.subject ?? "",
           receivedAt: row.received_at ? new Date(row.received_at) : clock(),
           text: row.body ?? "",
+          source: row.source === "slack" ? "slack" : "email",
         },
         { maxChars: deps.maxEmailChars, today: clock(), signal, structuredOutputs: deps.structuredOutputs ?? false },
       );
@@ -295,7 +304,7 @@ export async function propose(deps: Deps, row: MessageRow, result: Triage): Prom
   const input: IssueInput = {
     messageId: row.id,
     teamId: deps.team.id,
-    title: (result.title.trim() || row.subject || "Email").slice(0, 255),
+    title: (result.title.trim() || row.subject || (row.source === "slack" ? "Slack message" : "Email")).slice(0, 255),
     description: describeIssue(row, result.summary),
     priority: result.priority,
     // A date already past is a misread, or a deadline missed: either way not one to set.

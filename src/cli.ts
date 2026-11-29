@@ -7,7 +7,7 @@ import { build } from "./runtime.js";
 import { newSecret } from "./secret.js";
 import { createApp } from "./web/app.js";
 
-// mailroom serve     the page, the webhook and the worker, in one process
+// mailroom serve     the page, the webhook, the worker and Slack's socket, in one process
 // mailroom secret    a MAILROOM_SECRET and a MAILROOM_UI_TOKEN for a new .env
 
 const log = (message: string) => process.stderr.write(`[mailroom] ${message}\n`);
@@ -17,7 +17,7 @@ async function start() {
   const runtime = await build(config);
   const { sql, queue, deps } = runtime;
 
-  const app = createApp({ deps, config, endpoints: runtime.endpoints });
+  const app = createApp({ deps, config, endpoints: runtime.endpoints, slack: runtime.slack });
   const server = serve({ fetch: app.fetch, hostname: config.HOST, port: config.PORT });
   log(`page at ${config.PUBLIC_URL} (listening on ${config.HOST}:${config.PORT})`);
   log(`issues go to ${deps.team.key} (${deps.team.name}); the model is ${config.MODEL_NAME}`);
@@ -40,10 +40,16 @@ async function start() {
   }
   log(config.GMAIL_MODE === "poll" ? `reading Gmail every ${config.GMAIL_POLL_SECONDS} s` : "waiting for Gmail's push notifications");
 
+  const slack = await runtime.readSlack(stop.signal, log);
+  if (slack && runtime.slack) {
+    const channels = config.SLACK_CHANNELS.length ? config.SLACK_CHANNELS.join(", ") : "every channel the bot is in";
+    log(`reading Slack ${runtime.slack.team} over Socket Mode: ${channels}`);
+  }
+
   const shutdown = async () => {
     clearInterval(timer);
     stop.abort();
-    await worker;
+    await Promise.all([worker, slack?.done]);
     server.close();
     process.exit(0);
   };

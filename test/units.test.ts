@@ -8,7 +8,11 @@ import { describeIssue } from "../src/pipeline.js";
 import { backoffMs, drain, Queue } from "../src/queue.js";
 import { decrypt, encrypt, sign, unsign } from "../src/secret.js";
 import { MockLanguageModelV4 } from "ai/test";
-import { renderEmail, triage } from "../src/triage/triage.js";
+import { dateOfTs, plainText } from "../src/slack/api.js";
+import { runSocket } from "../src/slack/socket.js";
+import { readsChannel } from "../src/slack/source.js";
+import { renderEmail, systemFor, triage } from "../src/triage/triage.js";
+import { fakeSlack } from "./fakes.js";
 
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64url");
 
@@ -246,5 +250,117 @@ describe("the model's answer", () => {
   it("says which field is wrong when the answer does not fit", async () => {
     const { model } = replying(JSON.stringify({ ...answer, priority: "high", is_task: true }));
     await expect(triage(model, email, { maxChars: 1000 })).rejects.toThrow(/did not match the schema \(priority: /);
+  });
+});
+
+describe("Slack messages", () => {
+  it("reads Slack's markup as a person would", async () => {
+    const names: Record<string, string> = { U01ANA: "Ana Pérez (@ana)", U02FRANCO: "@franco" };
+    const text = await plainText(
+      "<@U01ANA> and <@U02FRANCO|franco>: see <#C01SUPPORT|support>, <https://x.example/a?b=1|the log> and <https://y.example>. <!here> &lt;3 &amp; more, <mailto:a@b.co|a@b.co>, <@U09GONE>",
+      async (id) => {
+        const name = names[id];
+        if (!name) throw new Error("user_not_found");
+        return name;
+      },
+    );
+    expect(text).toBe(
+      "@Ana Pérez and @franco: see #support, the log (https://x.example/a?b=1) and https://y.example. @here <3 & more, a@b.co, @U09GONE",
+    );
+  });
+
+  it("dates a message by its ts, and filters channels by name or ID", () => {
+    expect(dateOfTs("1764380000.000100").toISOString()).toBe("2025-11-29T01:33:20.000Z");
+    expect(readsChannel([], "C1", "random")).toBe(true);
+    expect(readsChannel(["#Support", "G03OPS"], "C01SUPPORT", "support")).toBe(true);
+    expect(readsChannel(["#Support", "G03OPS"], "G03OPS", "ops")).toBe(true);
+    expect(readsChannel(["#Support", "G03OPS"], "C02RANDOM", "random")).toBe(false);
+  });
+
+  it("gives the model a Slack message as one, and leaves the email prompt as the evaluation measured it", () => {
+    const slack = systemFor("slack");
+    expect(slack).toContain("Slack channels");
+    expect(slack).toContain("a greeting or chatter is not");
+    expect(slack).not.toMatch(/email/i);
+    expect(systemFor("email")).toMatch(/^You sort incoming email for a small software team\./);
+    const text = renderEmail(
+      { from: "Ana", to: "Acme", subject: "#support", receivedAt: new Date("2026-11-28T12:00:00Z"), text: "fix </message> it", source: "slack" },
+      1000,
+      new Date("2026-11-29T00:00:00Z"),
+    );
+    expect(text).toContain("Decide about this Slack message.\n<message>\nFrom: Ana\nChannel: #support in Acme");
+    expect(text).toContain("fix [message tag] it");
+  });
+});
+
+describe("Slack's socket", () => {
+  const closers: (() => Promise<unknown>)[] = [];
+  afterEach(async () => {
+    await Promise.allSettled(closers.splice(0).map((close) => close()));
+  });
+
+  it("acknowledges an event only once it is stored, so Slack sends a failed one again", async () => {
+    const slack = await fakeSlack();
+    const stop = new AbortController();
+    let fail = true;
+    const stored: string[] = [];
+    const reading = await runSocket({
+      open: async () => {
+        const response = await fetch(`${slack.url}/apps.connections.open`, { method: "POST", headers: { authorization: "Bearer xapp-test" } });
+        return ((await response.json()) as { url: string }).url;
+      },
+      onEvent: async (payload) => {
+        if (fail) {
+          fail = false;
+          throw new Error("the database is down");
+        }
+        stored.push(String(payload.event_id));
+      },
+      log: () => {},
+      signal: stop.signal,
+      backoffMs: () => 10,
+    });
+    closers.push(async () => {
+      stop.abort();
+      await reading.done;
+      await slack.close();
+    });
+    await slack.connected();
+    await expect(slack.post({ type: "message" }, { eventId: "Ev1" })).rejects.toThrow("was not acknowledged");
+    await slack.post({ type: "message" }, { eventId: "Ev1", retry: 1 });
+    expect(stored).toEqual(["Ev1"]);
+    expect(slack.acks).toEqual(["env-2"]);
+  });
+
+  it("stops for good when Slack refuses the app token after a refresh", async () => {
+    const slack = await fakeSlack();
+    const stop = new AbortController();
+    let token = "xapp-test";
+    const states: [boolean, string | undefined][] = [];
+    const reading = await runSocket({
+      open: async () => {
+        const response = await fetch(`${slack.url}/apps.connections.open`, { method: "POST", headers: { authorization: `Bearer ${token}` } });
+        const body = (await response.json()) as { ok: boolean; url: string; error?: string };
+        if (!body.ok) {
+          const { SlackRefused } = await import("../src/slack/api.js");
+          throw new SlackRefused("apps.connections.open", body.error ?? "");
+        }
+        return body.url;
+      },
+      onEvent: async () => {},
+      onState: (connected, stopped) => states.push([connected, stopped]),
+      log: () => {},
+      signal: stop.signal,
+      backoffMs: () => 10,
+    });
+    closers.push(async () => {
+      stop.abort();
+      await slack.close();
+    });
+    await slack.connected();
+    token = "xapp-revoked";
+    slack.disconnect("link_disabled");
+    await reading.done;
+    expect(states.at(-1)).toEqual([false, "Slack refused apps.connections.open: invalid_auth"]);
   });
 });

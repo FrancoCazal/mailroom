@@ -1,6 +1,6 @@
 {
   "name": "mailroom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Every email is an envelope with a task inside: mailroom reads a Gmail inbox, proposes the Linear issue each email asks for, and files it once a person approves.",
   "license": "MIT",
@@ -35,8 +35,10 @@
     "@electric-sql/pglite": "^0.6.1",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.1"
   }
 }

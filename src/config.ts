@@ -5,6 +5,9 @@ import { z } from "zod";
  * environment; nothing here is written to disk.
  */
 
+/** A variable left empty in .env is one not set. */
+const empty = (value: unknown) => (value === "" ? undefined : value);
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1).describe("Postgres connection string"),
   /** 32 bytes, base64: encrypts the Gmail refresh token at rest. `mailroom secret` makes one. */
@@ -50,6 +53,20 @@ const schema = z.object({
   /** How many characters of an email reach the model. */
   MODEL_MAX_EMAIL_CHARS: z.coerce.number().int().min(500).default(6000),
 
+  /** Slack as a second source, over Socket Mode: both tokens, or neither. */
+  SLACK_BOT_TOKEN: z.preprocess(empty, z.string().startsWith("xoxb-", "the Bot User OAuth Token, xoxb-...").optional()),
+  SLACK_APP_TOKEN: z.preprocess(empty, z.string().startsWith("xapp-", "an app-level token with connections:write, xapp-...").optional()),
+  /** Channels to read, by name or ID, comma-separated; empty reads every channel the bot is in. */
+  SLACK_CHANNELS: z
+    .string()
+    .default("")
+    .transform((value) =>
+      value
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean),
+    ),
+
   /** Days a proposal waits for an answer before it expires. */
   APPROVAL_DAYS: z.coerce.number().int().min(1).max(60).default(7),
 });
@@ -65,6 +82,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const config = result.data;
   if (config.GMAIL_MODE === "push" && (!config.GMAIL_PUBSUB_TOPIC || !config.GMAIL_PUSH_SERVICE_ACCOUNT)) {
     throw new Error("GMAIL_MODE=push needs GMAIL_PUBSUB_TOPIC and GMAIL_PUSH_SERVICE_ACCOUNT.");
+  }
+  if (Boolean(config.SLACK_BOT_TOKEN) !== Boolean(config.SLACK_APP_TOKEN)) {
+    throw new Error("Slack needs both SLACK_BOT_TOKEN (xoxb-) and SLACK_APP_TOKEN (xapp-), or neither.");
   }
   return config;
 }

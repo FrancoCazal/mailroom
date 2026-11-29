@@ -9,7 +9,7 @@ import { build } from "../src/runtime.js";
 import { decrypt } from "../src/secret.js";
 import type { Triage } from "../src/triage/triage.js";
 import { createApp } from "../src/web/app.js";
-import { fakeGoogle, fakeLinear, notActionable, scriptedModel } from "./fakes.js";
+import { fakeGoogle, fakeLinear, fakeSlack, notActionable, scriptedModel } from "./fakes.js";
 
 // The whole path with real HTTP and a real Postgres (PGlite), and stand-ins
 // for Google, Linear and the model: connect Gmail, receive mail, triage it,
@@ -33,10 +33,17 @@ const bugReport: Triage = {
   reason: "The sender reports a failure and asks for a fix.",
 };
 
-async function setup(options: { mode?: "poll" | "push"; pushKeys?: Parameters<typeof createApp>[0]["pushKeys"] } = {}) {
+async function setup(
+  options: {
+    mode?: "poll" | "push";
+    pushKeys?: Parameters<typeof createApp>[0]["pushKeys"];
+    slack?: { channels?: string; botToken?: string; appToken?: string };
+  } = {},
+) {
   const google = await fakeGoogle();
   const linear = await fakeLinear();
-  closers.push(google.close, linear.close);
+  const slack = await fakeSlack();
+  closers.push(google.close, linear.close, slack.close);
   const { model, prompts } = scriptedModel((prompt) => {
     if (prompt.includes("checkout")) return bugReport;
     if (prompt.includes("IGNORE")) {
@@ -62,11 +69,35 @@ async function setup(options: { mode?: "poll" | "push"; pushKeys?: Parameters<ty
     MODEL_BASE_URL: "http://model.test/v1",
     MODEL_API_KEY: "k",
     MODEL_NAME: "scripted",
+    ...(options.slack
+      ? {
+          SLACK_BOT_TOKEN: options.slack.botToken ?? "xoxb-test",
+          SLACK_APP_TOKEN: options.slack.appToken ?? "xapp-test",
+          SLACK_CHANNELS: options.slack.channels ?? "",
+        }
+      : {}),
   });
   const db = new PGlite();
   closers.push(() => db.close());
-  const runtime = await build(config, { sql: db, endpoints: google.endpoints, linearUrl: linear.url, model });
-  const app = createApp({ deps: runtime.deps, config, endpoints: runtime.endpoints, ...(options.pushKeys ? { pushKeys: options.pushKeys } : {}) });
+  const runtime = await build(config, { sql: db, endpoints: google.endpoints, linearUrl: linear.url, slackUrl: slack.url, model });
+  const app = createApp({
+    deps: runtime.deps,
+    config,
+    endpoints: runtime.endpoints,
+    slack: runtime.slack,
+    ...(options.pushKeys ? { pushKeys: options.pushKeys } : {}),
+  });
+  /** Opens Slack's socket, as `mailroom serve` does; closed after the test. */
+  const readSlack = async () => {
+    const stop = new AbortController();
+    const reading = await runtime.readSlack(stop.signal, () => {}, () => 10);
+    closers.unshift(async () => {
+      stop.abort();
+      await reading?.done;
+    });
+    await slack.connected();
+    return reading;
+  };
 
   let cookies: Record<string, string> = {};
   const remember = (response: Response) => {
@@ -118,7 +149,7 @@ async function setup(options: { mode?: "poll" | "push"; pushKeys?: Parameters<ty
     return back;
   }
 
-  return { google, linear, db, app, runtime, prompts, get, post, sync, work, messages, page, digestOn, signIn, connect, cookies: () => cookies, resetCookies: () => (cookies = {}) };
+  return { google, linear, slack, readSlack, db, app, runtime, prompts, get, post, sync, work, messages, page, digestOn, signIn, connect, cookies: () => cookies, resetCookies: () => (cookies = {}) };
 }
 
 describe("connecting Gmail", () => {
@@ -430,5 +461,109 @@ describe("the page's doors", () => {
     expect(queued.rows).toHaveLength(1);
     await t.work();
     expect((await t.messages()).map((row) => row.status)).toEqual(["proposed"]);
+  });
+});
+
+describe("Slack as a source", () => {
+  const request = {
+    type: "message",
+    channel: "C01SUPPORT",
+    channel_type: "channel",
+    user: "U01ANA",
+    text: "<@U02FRANCO> checkout fails with a 500 since yesterday, can you fix it? Details on the <https://status.example.com|status page>",
+    ts: "1764380000.000100",
+  };
+
+  it("turns a request in a channel into a proposal, and files it with a link back to the message", async () => {
+    const t = await setup({ slack: {} });
+    await t.readSlack();
+    await t.slack.post(request);
+    await t.work();
+
+    const [row] = await t.messages();
+    expect(row).toMatchObject({ id: "slack:T0ACME:C01SUPPORT:1764380000.000100", status: "proposed", subject: "#support" });
+    // The model reads it as a Slack message, with names where Slack has IDs.
+    const prompt = t.prompts.at(-1) ?? "";
+    expect(prompt).toContain("Decide about this Slack message.");
+    expect(prompt).toContain("From: Ana Pérez (@ana)");
+    expect(prompt).toContain("Channel: #support in Acme");
+    expect(prompt).toContain("@Franco Cazal checkout fails");
+    expect(prompt).toContain("status page (https://status.example.com)");
+    expect(prompt).not.toContain("<@U02FRANCO>");
+
+    await t.signIn();
+    const html = await t.page();
+    expect(html).toContain("Slack Acme");
+    expect(html).toContain("Open in Slack ↗");
+    const proposalId = row?.proposal_id ?? "";
+    await t.post(`/proposals/${proposalId}/approve`, { digest: t.digestOn(html, proposalId) });
+
+    const proposal = await t.runtime.deps.guard.get(proposalId);
+    const issue = t.linear.issues.get(uuidFromKey(proposal?.idempotencyKey ?? ""));
+    expect(issue?.title).toBe(bugReport.title);
+    expect(issue?.description).toContain("**From:** Ana Pérez (@ana)");
+    expect(issue?.description).toContain("**Channel:** #support");
+    expect(issue?.description).toContain("[Open the message in Slack](https://acme.slack.com/archives/C01SUPPORT/p1764380000000100)");
+    expect((await t.messages())[0]).toMatchObject({ status: "filed", issue: { identifier: "ENG-1" } });
+  });
+
+  it("reads each message once, however many times Slack sends it", async () => {
+    const t = await setup({ slack: {} });
+    await t.readSlack();
+    await t.slack.post(request, { eventId: "Ev1" });
+    // Slack's retry of the same event, and a second delivery of the message.
+    await t.slack.post(request, { eventId: "Ev1", retry: 1 });
+    await t.slack.post(request, { eventId: "Ev2" });
+    await t.work();
+
+    expect(t.slack.acks).toHaveLength(3);
+    expect((await t.messages()).map((row) => row.status)).toEqual(["proposed"]);
+    expect(t.prompts).toHaveLength(1);
+  });
+
+  it("reads nothing from bots, from itself, edits, joins, or channels left out", async () => {
+    const t = await setup({ slack: { channels: "support, #ops" } });
+    await t.readSlack();
+    const base = { type: "message", channel: "C01SUPPORT", text: "checkout is down, fix it" };
+    await t.slack.post({ ...base, user: "U04MAILROOM", ts: "1.1" });
+    await t.slack.post({ ...base, bot_id: "B05CI", subtype: "bot_message", ts: "1.2" });
+    await t.slack.post({ ...base, bot_id: "B05CI", user: "U01ANA", ts: "1.3" });
+    await t.slack.post({ ...base, user: "U01ANA", subtype: "message_changed", ts: "1.4" });
+    await t.slack.post({ ...base, user: "U01ANA", subtype: "channel_join", text: "<@U01ANA> has joined the channel", ts: "1.5" });
+    await t.slack.post({ ...base, user: "U01ANA", text: "   ", ts: "1.6" });
+    // A bot that posts as a user: Slack says so only in users.info.
+    await t.slack.post({ ...base, user: "U03DEPLOY", ts: "1.7" });
+    // A channel the bot is in, but not one to read.
+    await t.slack.post({ ...base, channel: "C02RANDOM", user: "U01ANA", ts: "1.8" });
+    await t.work();
+
+    // Every event is acknowledged, so Slack does not send them again.
+    expect(t.slack.acks).toHaveLength(8);
+    expect((await t.messages()).map((row) => [row.id.split(":").slice(2).join(":"), row.status])).toEqual([
+      ["C01SUPPORT:1.7", "skipped"],
+      ["C02RANDOM:1.8", "skipped"],
+    ]);
+    expect(t.prompts).toHaveLength(0);
+    await t.signIn();
+    const html = await t.page();
+    expect(html).toContain("#random is not in SLACK_CHANNELS");
+    expect(html).toContain("written by a bot");
+  });
+
+  it("reconnects when Slack refreshes the connection, and keeps reading", async () => {
+    const t = await setup({ slack: {} });
+    await t.readSlack();
+    t.slack.disconnect("refresh_requested");
+    await t.slack.connected(2);
+    await t.slack.post(request);
+    await t.work();
+    expect((await t.messages()).map((row) => row.status)).toEqual(["proposed"]);
+    expect(t.slack.calls.filter((call) => call === "apps.connections.open")).toHaveLength(2);
+  });
+
+  it("stops the start with a reason when Slack refuses a token", async () => {
+    await expect(setup({ slack: { botToken: "xoxb-revoked" } })).rejects.toThrow("Slack refused SLACK_BOT_TOKEN (invalid_auth).");
+    const t = await setup({ slack: { appToken: "xapp-wrong" } });
+    await expect(t.readSlack()).rejects.toThrow("Slack refused SLACK_APP_TOKEN (invalid_auth)");
   });
 });
