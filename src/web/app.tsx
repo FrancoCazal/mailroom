@@ -12,7 +12,7 @@ import { approve, type Deps, editAndApprove, type IssueInput, reject, retry } fr
 import { constantTimeEqual, encrypt, sign, unsign } from "../secret.js";
 import type { Triage } from "../triage/triage.js";
 import type { SlackState } from "../runtime.js";
-import { Dashboard, Login, type PendingView, type RecentView } from "./views.js";
+import { Dashboard, FAVICON, Login, type PendingView, type RecentView } from "./views.js";
 
 export interface WebOptions {
   deps: Deps;
@@ -52,6 +52,12 @@ export function createApp(options: WebOptions): Hono {
   const signedIn = (cookie: string | undefined) => cookie !== undefined && unsign(cookie, config.MAILROOM_SECRET) === "owner";
 
   app.get("/healthz", (c) => c.text("ok\n"));
+
+  // Open like /healthz: the sign-in page shows it before there is a session.
+  app.get("/favicon.svg", (c) => {
+    c.header("Cache-Control", "public, max-age=86400");
+    return c.body(FAVICON, 200, { "Content-Type": "image/svg+xml" });
+  });
 
   // Gmail's push notifications. The only route open without a session: the
   // Google-signed token stands in for one.
