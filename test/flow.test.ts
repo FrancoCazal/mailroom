@@ -87,10 +87,12 @@ async function setup(
     slack: runtime.slack,
     ...(options.pushKeys ? { pushKeys: options.pushKeys } : {}),
   });
+  /** What mailroom logs about Slack. */
+  const slackLog: string[] = [];
   /** Opens Slack's socket, as `mailroom serve` does; closed after the test. */
   const readSlack = async () => {
     const stop = new AbortController();
-    const reading = await runtime.readSlack(stop.signal, () => {}, () => 10);
+    const reading = await runtime.readSlack(stop.signal, (line) => slackLog.push(line), () => 10);
     closers.unshift(async () => {
       stop.abort();
       await reading?.done;
@@ -149,7 +151,7 @@ async function setup(
     return back;
   }
 
-  return { google, linear, slack, readSlack, db, app, runtime, prompts, get, post, sync, work, messages, page, digestOn, signIn, connect, cookies: () => cookies, resetCookies: () => (cookies = {}) };
+  return { google, linear, slack, readSlack, slackLog, db, app, runtime, prompts, get, post, sync, work, messages, page, digestOn, signIn, connect, cookies: () => cookies, resetCookies: () => (cookies = {}) };
 }
 
 describe("connecting Gmail", () => {
@@ -464,7 +466,9 @@ describe("the page's doors", () => {
   });
 });
 
-describe("Slack as a source", () => {
+// Each test starts mailroom with PGlite, its migrations and a socket, and the last starts it twice:
+// more than the default 5 s on a slow runner.
+describe("Slack as a source", { timeout: 15_000 }, () => {
   const request = {
     type: "message",
     channel: "C01SUPPORT",
@@ -544,6 +548,19 @@ describe("Slack as a source", () => {
       ["C02RANDOM:1.8", "skipped"],
     ]);
     expect(t.prompts).toHaveLength(0);
+    // The log says why each one went nowhere, without the text.
+    expect(t.slackLog).toEqual([
+      "slack: connected",
+      "slack: ignored written by mailroom",
+      "slack: ignored a bot_message message",
+      "slack: ignored written by a bot",
+      "slack: ignored a message_changed message",
+      "slack: ignored a channel_join message",
+      "slack: ignored no text",
+      "slack: stored slack:T0ACME:C01SUPPORT:1.7",
+      "slack: stored slack:T0ACME:C02RANDOM:1.8",
+    ]);
+    expect(t.slackLog.join("\n")).not.toContain("checkout");
     await t.signIn();
     const html = await t.page();
     expect(html).toContain("#random is not in SLACK_CHANNELS");
@@ -555,6 +572,7 @@ describe("Slack as a source", () => {
     await t.readSlack();
     t.slack.disconnect("refresh_requested");
     await t.slack.connected(2);
+    expect(t.slackLog.slice(0, 2)).toEqual(["slack: connected", "slack: the connection closed (1000, disconnect: refresh_requested); opening another"]);
     await t.slack.post(request);
     await t.work();
     expect((await t.messages()).map((row) => row.status)).toEqual(["proposed"]);

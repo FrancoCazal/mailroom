@@ -37,7 +37,13 @@ export async function runSocket(options: SocketOptions): Promise<{ done: Promise
   const once = (url: string) =>
     new Promise<void>((resolve) => {
       const ws = new WebSocket(url);
-      const end = () => {
+      let greeted = false;
+      const end = (closed: CloseEvent) => {
+        if (!options.signal.aborted) {
+          options.log(
+            `slack: the connection closed (${closed.code}${closed.reason ? `, ${closed.reason}` : ""})${greeted ? "" : " before Slack said hello"}; opening another`,
+          );
+        }
         options.onState?.(false);
         options.signal.removeEventListener("abort", abort);
         resolve();
@@ -56,7 +62,9 @@ export async function runSocket(options: SocketOptions): Promise<{ done: Promise
           return;
         }
         if (frame.type === "hello") {
+          greeted = true;
           failures = 0;
+          options.log("slack: connected");
           options.onState?.(true);
           return;
         }

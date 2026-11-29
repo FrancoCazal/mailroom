@@ -25,18 +25,29 @@ export interface SlackSource {
   maxChars: number;
 }
 
-export type Received = "stored" | "known" | "ignored";
+export type Received = { outcome: "stored" | "known"; id: string } | { outcome: "ignored"; why: string };
+
+/** Why an event is not a message to read, or nothing when it is one. */
+function notToRead(e: Record<string, unknown>, identity: SlackIdentity): string | undefined {
+  const subtype = typeof e.subtype === "string" ? e.subtype : undefined;
+  if (e.type !== "message") return `a ${String(e.type)} event`;
+  if (!WRITTEN.has(subtype)) return `a ${subtype} message`;
+  if (typeof e.channel !== "string" || typeof e.ts !== "string") return "no channel or ts";
+  // Bots, mailroom's own messages included, ask nothing of the team.
+  if (e.bot_id || typeof e.user !== "string") return "written by a bot";
+  if (e.user === identity.userId) return "written by mailroom";
+  if (typeof e.text !== "string" || !e.text.trim()) return "no text";
+  return undefined;
+}
 
 export async function receive(sql: Pick<Sql, "query">, queue: Queue, source: SlackSource, payload: EventsApiPayload): Promise<Received> {
   const e = payload.event ?? {};
-  const subtype = typeof e.subtype === "string" ? e.subtype : undefined;
-  const channel = typeof e.channel === "string" ? e.channel : "";
-  const ts = typeof e.ts === "string" ? e.ts : "";
-  const user = typeof e.user === "string" ? e.user : "";
-  const text = typeof e.text === "string" ? e.text : "";
-  if (e.type !== "message" || !WRITTEN.has(subtype) || !channel || !ts || !text.trim()) return "ignored";
-  // Bots, mailroom's own messages included, ask nothing of the team.
-  if (!user || e.bot_id || user === source.identity.userId) return "ignored";
+  const why = notToRead(e, source.identity);
+  if (why) return { outcome: "ignored", why };
+  const channel = String(e.channel);
+  const ts = String(e.ts);
+  const user = String(e.user);
+  const text = String(e.text);
   const team = payload.team_id ?? source.identity.teamId;
   const id = `slack:${team}:${channel}:${ts}`;
   const inserted = await sql.query(
@@ -44,10 +55,10 @@ export async function receive(sql: Pick<Sql, "query">, queue: Queue, source: Sla
      values ($1, 'slack', $2, $3, $4, $5, $6, 'received') on conflict (id) do nothing returning id`,
     [id, `slack:${team}`, ts, typeof e.thread_ts === "string" ? e.thread_ts : null, user, text.slice(0, source.maxChars * 2)],
   );
-  if (inserted.rows.length === 0) return "known";
+  if (inserted.rows.length === 0) return { outcome: "known", id };
   await event(sql, id, "received", { source: "slack", channel, eventId: payload.event_id ?? null });
   await queue.enqueue("slack_fetch", { messageId: id }, { key: `slack_fetch:${id}` });
-  return "stored";
+  return { outcome: "stored", id };
 }
 
 /** Whether a channel is one to read, by ID or by name, with or without "#". */

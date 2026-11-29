@@ -145,7 +145,9 @@ for trying it keeps real conversations out of screenshots.
    `SLACK_CHANNELS` narrows what is read, by name or ID, comma-separated; empty reads every
    channel the bot is in.
 5. Recreate the container (`docker compose up -d --force-recreate`). The log says
-   `reading Slack <workspace> over Socket Mode`, and the page's header shows the workspace.
+   `reading Slack <workspace> over Socket Mode`, then `slack: connected`, and the page's header
+   shows the workspace. Every event after that gets one log line saying whether it was stored or
+   why not, without the message's text.
 6. In a channel: `/invite @mailroom`, then post a request from your own account. It shows on the
    page as a proposal, with *Open in Slack*; a "thanks!" shows under *Recently* as "not a task".
 
@@ -194,5 +196,7 @@ Recreating the container without building keeps the old code.
 | `Slack needs both SLACK_BOT_TOKEN (xoxb-) and SLACK_APP_TOKEN (xapp-), or neither.` | One of the two is empty | Both, from steps 2 and 3 of Slack's setup, or neither |
 | `Slack refused SLACK_BOT_TOKEN (invalid_auth)` at start | The bot token is wrong, or the app was reinstalled and the token changed | Copy the Bot User OAuth Token again |
 | `Slack refused SLACK_APP_TOKEN (...)` at start | The app-level token lacks `connections:write`, or Socket Mode is off | Generate the token with that scope; turn Socket Mode on under *Socket Mode* |
-| Nothing from a Slack channel reaches the page | The bot is not in the channel, or the channel is not in `SLACK_CHANNELS` | `/invite @mailroom` in it; check *Recently* for "is not in SLACK_CHANNELS" |
+| The log has `slack: connected` but no `slack:` line when you post | Slack is sending nothing: the bot is not in the channel, or the app has no `message.channels` event | `/invite @mailroom` in the channel; under *Event Subscriptions*, events on and `message.channels` and `message.groups` listed, then reinstall the app |
+| The log says `slack: ignored ...` for your message | A rule stopped it: the reason follows, such as `written by a bot` | Post from your own account, as a person, in a channel |
+| Nothing from a Slack channel reaches the page, and the log says `stored` | The channel is not in `SLACK_CHANNELS`, or the model found no task | Check *Recently* for "is not in SLACK_CHANNELS" or "not a task" |
 | The evaluation stalls or many emails time out | The free endpoint is slow or queueing | `EVAL_CONCURRENCY=2`, `EVAL_TIMEOUT_SECONDS=300`, then `npm run eval -- --write --retry-errors` |

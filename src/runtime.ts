@@ -147,7 +147,16 @@ export async function build(config: Config, options: BuildOptions = {}) {
       return await runSocket({
         open: () => slack.openConnection(),
         onEvent: async (payload) => {
-          await receive(sql, queue, source, payload);
+          // One line per event, without its text: enough to see why a message
+          // did or did not become a row.
+          const received = await receive(sql, queue, source, payload);
+          log(
+            received.outcome === "ignored"
+              ? `slack: ignored ${received.why}`
+              : received.outcome === "stored"
+                ? `slack: stored ${received.id}`
+                : `slack: ${received.id} again, already stored`,
+          );
         },
         onState: (connected, stopped) => {
           state.connected = connected;
