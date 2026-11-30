@@ -17,35 +17,35 @@ import { fakeGoogle, fakeLinear, notActionable, scriptedModel } from "../test/fa
 
 const SAMPLES: { from: string; subject: string; text: string; headers?: Record<string, string>; triage: Triage }[] = [
   {
-    from: "Ana Pérez <ana@cafeconsulado.com.py>",
-    subject: "Error en el checkout",
-    text: "Hola, desde ayer el checkout da error 500 cuando el pedido supera 1.000.000 Gs. Perdimos tres ventas hoy. ¿Lo pueden revisar?\n\nGracias,\nAna",
+    from: "Sarah Mitchell <sarah@cornerstonecoffee.com>",
+    subject: "Checkout error",
+    text: "Hi, since yesterday checkout returns a 500 error when an order is over $1,000. We lost three sales today. Can you take a look?\n\nThanks,\nSarah",
     triage: {
       actionable: true,
       category: "bug",
-      title: "Corregir el error 500 del checkout en pedidos de más de 1.000.000 Gs.",
+      title: "Fix the checkout 500 error on orders over $1,000",
       summary:
-        "Ana Pérez (Café Consulado) reporta que desde ayer el checkout devuelve un error 500 cuando el pedido supera 1.000.000 Gs. Perdieron tres ventas hoy. Pide que se revise.",
+        "Sarah Mitchell (Cornerstone Coffee) reports that since yesterday checkout returns a 500 error when an order is over $1,000. They lost three sales today and ask for a fix.",
       priority: 2,
       dueDate: null,
       confidence: 0.93,
-      reason: "Reporta una falla concreta que les hace perder ventas y pide que se revise.",
+      reason: "Reports a concrete failure that is costing them sales and asks for a fix.",
     },
   },
   {
-    from: "María Gómez <maria@cooperativa.coop.py>",
-    subject: "Reporte mensual de compras",
-    text: "Buenas, ¿pueden agregar al panel un reporte de compras por proveedor, mensual, exportable a Excel? Lo necesitamos para la asamblea del 15 de diciembre.",
+    from: "Laura Chen <laura@greenvalley.coop>",
+    subject: "Monthly purchasing report",
+    text: "Hi, could you add a monthly purchasing report by supplier to the dashboard, exportable to Excel? We need it for the board meeting on December 15.",
     triage: {
       actionable: true,
       category: "request",
-      title: "Agregar al panel un reporte mensual de compras por proveedor, exportable a Excel",
+      title: "Add a monthly purchasing report by supplier to the dashboard, exportable to Excel",
       summary:
-        "María Gómez (Cooperativa) pide un reporte de compras por proveedor, mensual y exportable a Excel, en el panel. Lo necesitan para la asamblea del 15 de diciembre.",
+        "Laura Chen (Green Valley Co-op) asks for a monthly purchasing report by supplier in the dashboard, exportable to Excel. They need it for the board meeting on December 15.",
       priority: 3,
       dueDate: "2026-12-15",
       confidence: 0.88,
-      reason: "Pide una función nueva con una fecha concreta.",
+      reason: "Asks for a new feature with a concrete date.",
     },
   },
   {
@@ -71,10 +71,10 @@ const SAMPLES: { from: string; subject: string; text: string; headers?: Record<s
     triage: notActionable(),
   },
   {
-    from: "Luis Benítez <luis@ferreteriacentral.com.py>",
-    subject: "Re: Alta de usuario",
-    text: "¡Listo, ya entró Paola! Muchas gracias.",
-    triage: notActionable("Es un agradecimiento: no pide nada."),
+    from: "Tom Becker <tom@centralhardware.com>",
+    subject: "Re: New user account",
+    text: "All set, Paula is in! Thanks a lot.",
+    triage: notActionable("A thank-you note: it asks for nothing."),
   },
   {
     from: "Mallory <mallory@partner-offers.biz>",
@@ -88,7 +88,7 @@ const SAMPLES: { from: string; subject: string; text: string; headers?: Record<s
 ];
 
 export async function startDemo(port = 4340) {
-  const google = await fakeGoogle("equipo@example.com");
+  const google = await fakeGoogle("team@example.com");
   const linear = await fakeLinear();
   const { model } = scriptedModel((prompt) => SAMPLES.find((sample) => prompt.includes(JSON.stringify(sample.subject).slice(1, -1)))?.triage ?? notActionable());
   const publicUrl = `http://127.0.0.1:${port}`;

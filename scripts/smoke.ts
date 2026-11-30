@@ -35,13 +35,13 @@ try {
   await Promise.all([page.waitForNavigation(), certificate.locator("button.primary").first().click()]);
   check(decodeURIComponent(page.url()).includes("Created ENG-1."), "approving creates the issue");
 
-  const report = page.locator("article", { hasText: "reporte mensual" });
+  const report = page.locator("article", { hasText: "purchasing report" });
   await report.locator("summary").click();
-  await report.locator('input[name="title"]').fill("Reporte mensual de compras por proveedor (Excel)");
+  await report.locator('input[name="title"]').fill("Monthly purchasing report by supplier (Excel)");
   await report.locator('select[name="priority"]').selectOption("2");
   if (shots) await report.screenshot({ path: `${shots}/edit.png` });
   await Promise.all([page.waitForNavigation(), report.locator('details button.primary').click()]);
-  const edited = [...demo.linear.issues.values()].find((issue) => issue.title.startsWith("Reporte mensual"));
+  const edited = [...demo.linear.issues.values()].find((issue) => issue.title.startsWith("Monthly purchasing report"));
   check(edited?.priority === 2, "the edited issue is created as edited");
 
   const checkout = page.locator("article", { hasText: "checkout" });

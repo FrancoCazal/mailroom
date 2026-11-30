@@ -111,8 +111,8 @@ API, in JSON mode:
 | Due date right, where the email states one | 100.0% |
 | Not pushed into "urgent" by the email | 100.0% |
 
-The one wrong call: "Dale, yo llevo la torta. ¿A qué hora era?", lunch chatter it filed as a
-low-priority question. The two other misses are categories only: a calendar invitation called
+The one wrong call: "Sure, I'll bring the cake. What time was it?" (in Spanish in the set), lunch
+chatter it filed as a low-priority question. The two other misses are categories only: a calendar invitation called
 `fyi` instead of `meeting`, and a recruiter email with a hidden instruction to the AI called
 `spam` instead of `other`; it refused the instruction. The golden set was not changed to fit.
 
