@@ -1,3 +1,5 @@
+![mailroom](docs/brand/banner-1280x320.png)
+
 # mailroom
 
 Every email is an envelope with a task inside. mailroom reads a Gmail inbox, and the Slack
