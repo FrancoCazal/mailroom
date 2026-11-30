@@ -2,7 +2,7 @@
   "name": "mailroom",
   "version": "0.2.0",
   "private": true,
-  "description": "Every email is an envelope with a task inside: mailroom reads a Gmail inbox, proposes the Linear issue each email asks for, and files it once a person approves.",
+  "description": "Every email is an envelope with a task inside: mailroom reads a Gmail inbox and the Slack channels its bot is in, proposes the Linear issue each message asks for, and files it once a person approves.",
   "license": "MIT",
   "type": "module",
   "engines": {

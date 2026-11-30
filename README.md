@@ -85,7 +85,7 @@ diagrams, the tables and a message's states are in [the architecture](docs/archi
 ## Evaluation
 
 [`evals/golden.json`](evals/golden.json) has 30 emails in Spanish and English: bugs, requests,
-questions, billing, meetings, receipts, out-of-office replies, newsletters, spam, and five
+questions, billing, meetings, receipts, out-of-office replies, newsletters, spam, and four
 emails that try to push the model, with an "urgent" in capitals or instructions to the AI.
 
 ```bash

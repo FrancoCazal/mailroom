@@ -1,7 +1,8 @@
 # Roadmap
 
-0.1 works end to end: a real Gmail inbox, Mistral Large 4 on NVIDIA's API, a real Linear team,
-and 29 of 30 right on the [evaluation](../evals/RESULTS.md). What comes next, in order.
+0.2 works end to end: a real Gmail inbox, Mistral Large 4 on NVIDIA's API, a real Linear team,
+and 29 of 30 right on the [evaluation](../evals/RESULTS.md); Slack has had its first real run,
+in a test workspace. What comes next, in order.
 
 ## To check
 
