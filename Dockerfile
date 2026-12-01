@@ -1,4 +1,4 @@
-# Build with git available: writegate is installed from GitHub.
+# Build stage: install everything and compile; the runtime stage keeps only what runs.
 FROM node:22 AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
